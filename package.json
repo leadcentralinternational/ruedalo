@@ -10,7 +10,7 @@
     "dev:web": "npm --workspace=@ruedalo/web run dev",
     "dev:admin": "npm --workspace=@ruedalo/admin run dev",
     "typecheck": "npm --workspace=@ruedalo/types run typecheck && npm --workspace=@ruedalo/db run typecheck && npm --workspace=@ruedalo/web run typecheck && npm --workspace=@ruedalo/admin run typecheck",
-    "test": "npm --workspace=@ruedalo/web test"
+    "test": "npm --workspace=@ruedalo/db test && npm --workspace=@ruedalo/web test"
   },
   "engines": {
     "node": ">=18.19.0"
