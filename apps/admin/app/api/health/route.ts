@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server';
-import { cookies } from 'next/headers';
-import { createServerSupabaseClient, isR2Configured } from '@ruedalo/db';
+import { createAdminServiceClient, isR2Configured } from '@ruedalo/db';
 import type { HealthCheckResult } from '@ruedalo/types';
 
 export async function GET() {
@@ -10,22 +9,7 @@ export async function GET() {
     : 'partial';
 
   try {
-    const cookieStore = await cookies();
-    const supabase = createServerSupabaseClient({
-      getAll() {
-        return cookieStore.getAll();
-      },
-      setAll(cookiesToSet) {
-        cookiesToSet.forEach(({ name, value, options }) => {
-          try {
-            cookieStore.set(name, value, options);
-          } catch {
-            // Ignored in read-only route context
-          }
-        });
-      },
-    });
-
+    const supabase = createAdminServiceClient();
     const { error } = await supabase.from('admin_users').select('id').limit(1);
 
     if (error && error.code !== 'PGRST116') {
