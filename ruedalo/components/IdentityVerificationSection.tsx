@@ -1,0 +1,685 @@
+'use client';
+
+import { useState } from 'react';
+import {
+  CheckCircle2,
+  Clock,
+  AlertCircle,
+  Upload,
+  Smartphone,
+  IdCard,
+  CreditCard,
+  Camera,
+} from 'lucide-react';
+import {
+  computeIdentityProgress,
+  getStatusLabel,
+  validateDriverLicense,
+  validateIdentityDocument,
+  validateMedicalSelfie,
+  type DriverLicenseStep,
+  type IdentityDocumentStep,
+  type IdentityVerificationState,
+  type MedicalSelfieStep,
+  type VerificationStatus,
+} from '@/lib/auth-verification';
+
+interface IdentityVerificationSectionProps {
+  identity: IdentityVerificationState;
+  onVerifyPhone: (phone: string) => void;
+  onSubmitDocument: (payload: Omit<IdentityDocumentStep, 'status' | 'updatedAt'>) => void;
+  onSubmitLicense: (payload: Omit<DriverLicenseStep, 'status' | 'updatedAt'>) => void;
+  onSubmitMedicalSelfie: (
+    payload: Omit<MedicalSelfieStep, 'status' | 'updatedAt'>
+  ) => void;
+}
+
+function StatusIndicator({ status }: { status: VerificationStatus }) {
+  if (status === 'verificado') {
+    return (
+      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0086A8]">
+        <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+        <span>{getStatusLabel(status)}</span>
+      </span>
+    );
+  }
+  if (status === 'en_revision') {
+    return (
+      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#2B4C7E]">
+        <Clock className="w-4 h-4 shrink-0" aria-hidden="true" />
+        <span>{getStatusLabel(status)}</span>
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#64748B]">
+      <AlertCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
+      <span>{getStatusLabel(status)}</span>
+    </span>
+  );
+}
+
+export default function IdentityVerificationSection({
+  identity,
+  onVerifyPhone,
+  onSubmitDocument,
+  onSubmitLicense,
+  onSubmitMedicalSelfie,
+}: IdentityVerificationSectionProps) {
+  const progress = computeIdentityProgress(identity);
+
+  // 1. Phone OTP state
+  const [phoneInput, setPhoneInput] = useState(
+    identity.phone.phone || '+58 412 555 1234'
+  );
+  const [sentCode, setSentCode] = useState<string | null>(null);
+  const [otpInput, setOtpInput] = useState('');
+  const [phoneError, setPhoneError] = useState<string | null>(null);
+
+  // 2. Document state
+  const [docType, setDocType] = useState<'Cédula' | 'Pasaporte'>(
+    identity.document.docType
+  );
+  const [docNumber, setDocNumber] = useState(identity.document.docNumber);
+  const [docExpiry, setDocExpiry] = useState(identity.document.expiryDate);
+  const [docFile, setDocFile] = useState(identity.document.fileName);
+  const [docErrors, setDocErrors] = useState<Record<string, string>>({});
+
+  // 3. License state
+  const [licNumber, setLicNumber] = useState(identity.license.licenseNumber);
+  const [licGrade, setLicGrade] = useState<DriverLicenseStep['grade']>(
+    identity.license.grade
+  );
+  const [licExpiry, setLicExpiry] = useState(identity.license.expiryDate);
+  const [licFile, setLicFile] = useState(identity.license.fileName);
+  const [licErrors, setLicErrors] = useState<Record<string, string>>({});
+
+  // 4. Medical + Selfie state
+  const [medNumber, setMedNumber] = useState(
+    identity.medicalSelfie.medicalCertNumber
+  );
+  const [medExpiry, setMedExpiry] = useState(
+    identity.medicalSelfie.medicalExpiryDate
+  );
+  const [selfieFile, setSelfieFile] = useState(
+    identity.medicalSelfie.selfieFileName
+  );
+  const [medErrors, setMedErrors] = useState<Record<string, string>>({});
+
+  const handleSendOtp = () => {
+    const digits = phoneInput.replace(/\D/g, '');
+    if (digits.length < 7) {
+      setPhoneError('Ingresa un número de teléfono válido.');
+      return;
+    }
+    setPhoneError(null);
+    setSentCode('482910');
+    setOtpInput('');
+  };
+
+  const handleVerifyOtp = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!sentCode) {
+      setPhoneError('Primero solicita el código SMS.');
+      return;
+    }
+    if (otpInput.trim() !== sentCode) {
+      setPhoneError('El código ingresado no coincide. Verifica los 6 dígitos.');
+      return;
+    }
+    setPhoneError(null);
+    setSentCode(null);
+    onVerifyPhone(phoneInput.trim());
+  };
+
+  const handleDocSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const errs = validateIdentityDocument({
+      docNumber,
+      expiryDate: docExpiry,
+      fileName: docFile,
+    });
+    if (Object.keys(errs).length > 0) {
+      setDocErrors(errs);
+      return;
+    }
+    setDocErrors({});
+    onSubmitDocument({
+      docType,
+      docNumber: docNumber.trim(),
+      expiryDate: docExpiry,
+      fileName: docFile,
+    });
+  };
+
+  const handleLicenseSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const errs = validateDriverLicense({
+      licenseNumber: licNumber,
+      expiryDate: licExpiry,
+      fileName: licFile,
+    });
+    if (Object.keys(errs).length > 0) {
+      setLicErrors(errs);
+      return;
+    }
+    setLicErrors({});
+    onSubmitLicense({
+      licenseNumber: licNumber.trim(),
+      grade: licGrade,
+      expiryDate: licExpiry,
+      fileName: licFile,
+    });
+  };
+
+  const handleMedicalSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const errs = validateMedicalSelfie({
+      medicalCertNumber: medNumber,
+      medicalExpiryDate: medExpiry,
+      selfieFileName: selfieFile,
+    });
+    if (Object.keys(errs).length > 0) {
+      setMedErrors(errs);
+      return;
+    }
+    setMedErrors({});
+    onSubmitMedicalSelfie({
+      medicalCertNumber: medNumber.trim(),
+      medicalExpiryDate: medExpiry,
+      selfieFileName: selfieFile,
+    });
+  };
+
+  return (
+    <div className="space-y-8">
+      {/* Progress summary bar */}
+      <div className="rounded-2xl bg-[#F8FAFC] border border-[#E2E8F0] p-5 sm:p-6">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h2 className="font-display text-lg font-bold text-[#0F1E36]">
+              Progreso de validación de identidad
+            </h2>
+            <p className="text-xs sm:text-sm text-[#64748B] mt-0.5">
+              Completa los 4 métodos requeridos para alquilar o publicar carros
+              con protección RUEDALO.
+            </p>
+          </div>
+          <div
+            data-testid="identity-progress"
+            className="text-sm font-display font-bold text-[#0F1E36] tabular-nums shrink-0"
+          >
+            {progress.completed} de {progress.total} completados (
+            {progress.percent}%)
+          </div>
+        </div>
+        <div
+          aria-hidden="true"
+          className="mt-4 h-2 w-full rounded-full bg-[#E2E8F0] overflow-hidden"
+        >
+          <div
+            className="h-full bg-[#00B4D8] transition-all duration-300"
+            style={{ width: `${progress.percent}%` }}
+          />
+        </div>
+      </div>
+
+      {/* Method 1: Phone OTP */}
+      <section className="rounded-2xl border border-[#E2E8F0] bg-white p-6">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-[#E2E8F0]">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] flex items-center justify-center text-[#2B4C7E] shrink-0">
+              <Smartphone className="w-4 h-4" aria-hidden="true" />
+            </div>
+            <div>
+              <h3 className="font-display text-base font-bold text-[#0F1E36]">
+                01. Verificación de teléfono (SMS / WhatsApp)
+              </h3>
+              <p className="text-xs text-[#64748B]">
+                Necesario para coordinar entregas y recibir alertas de viaje.
+              </p>
+            </div>
+          </div>
+          <StatusIndicator status={identity.phone.status} />
+        </div>
+
+        <form onSubmit={handleVerifyOtp} noValidate className="mt-5 space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
+            <div className="sm:col-span-7">
+              <label
+                htmlFor="id-phone-input"
+                className="block text-xs font-medium text-[#0F1E36]"
+              >
+                Número de teléfono
+              </label>
+              <input
+                id="id-phone-input"
+                type="tel"
+                value={phoneInput}
+                onChange={(e) => setPhoneInput(e.target.value)}
+                placeholder="+58 412 555 1234"
+                className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] border border-[#CBD5E1] rounded-lg tabular-nums focus:outline-none focus:border-[#2B4C7E]"
+              />
+            </div>
+            <div className="sm:col-span-5">
+              <button
+                type="button"
+                onClick={handleSendOtp}
+                className="w-full min-h-[44px] px-4 py-2.5 rounded-lg border border-[#0F1E36] text-xs font-semibold text-[#0F1E36] hover:bg-[#F8FAFC] transition-colors"
+              >
+                {sentCode ? 'Reenviar código' : 'Enviar código de verificación'}
+              </button>
+            </div>
+          </div>
+
+          {sentCode && (
+            <div className="rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] p-4 space-y-3">
+              <p className="text-xs text-[#0F1E36]">
+                Código enviado a <span className="font-semibold">{phoneInput}</span>.
+                Código de prueba:{' '}
+                <span
+                  data-testid="otp-demo-code"
+                  className="font-display font-bold text-[#2B4C7E] tabular-nums"
+                >
+                  {sentCode}
+                </span>
+              </p>
+              <div className="flex flex-col sm:flex-row gap-3">
+                <div className="flex-1">
+                  <label htmlFor="otp-code-input" className="sr-only">
+                    Código de 6 dígitos
+                  </label>
+                  <input
+                    id="otp-code-input"
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={6}
+                    value={otpInput}
+                    onChange={(e) => setOtpInput(e.target.value)}
+                    placeholder="Ingresa los 6 dígitos"
+                    className="w-full min-h-[42px] px-3.5 py-2 text-sm text-[#0F1E36] bg-white border border-[#CBD5E1] rounded-lg tabular-nums focus:outline-none focus:border-[#2B4C7E]"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  className="min-h-[42px] px-5 py-2 rounded-lg bg-[#00B4D8] hover:bg-[#00A2C4] text-[#0F1E36] text-xs font-semibold transition-colors whitespace-nowrap"
+                >
+                  Confirmar código
+                </button>
+              </div>
+            </div>
+          )}
+
+          {phoneError && (
+            <p role="alert" className="text-xs text-red-700">
+              {phoneError}
+            </p>
+          )}
+        </form>
+      </section>
+
+      {/* Method 2: ID / Passport */}
+      <section className="rounded-2xl border border-[#E2E8F0] bg-white p-6">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-[#E2E8F0]">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] flex items-center justify-center text-[#2B4C7E] shrink-0">
+              <IdCard className="w-4 h-4" aria-hidden="true" />
+            </div>
+            <div>
+              <h3 className="font-display text-base font-bold text-[#0F1E36]">
+                02. Documento de identidad (Cédula o Pasaporte)
+              </h3>
+              <p className="text-xs text-[#64748B]">
+                Foto nítida del documento oficial vigente por ambos lados.
+              </p>
+            </div>
+          </div>
+          <StatusIndicator status={identity.document.status} />
+        </div>
+
+        <form onSubmit={handleDocSubmit} noValidate className="mt-5 space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div>
+              <label
+                htmlFor="id-doc-type"
+                className="block text-xs font-medium text-[#0F1E36]"
+              >
+                Tipo de documento
+              </label>
+              <select
+                id="id-doc-type"
+                value={docType}
+                onChange={(e) =>
+                  setDocType(e.target.value as 'Cédula' | 'Pasaporte')
+                }
+                className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] bg-white border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#2B4C7E]"
+              >
+                <option value="Cédula">Cédula de identidad</option>
+                <option value="Pasaporte">Pasaporte</option>
+              </select>
+            </div>
+
+            <div>
+              <label
+                htmlFor="id-doc-number"
+                className="block text-xs font-medium text-[#0F1E36]"
+              >
+                Número de documento
+              </label>
+              <input
+                id="id-doc-number"
+                type="text"
+                value={docNumber}
+                onChange={(e) => setDocNumber(e.target.value)}
+                placeholder="Ej. V-19482711"
+                className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#2B4C7E]"
+              />
+              {docErrors.docNumber && (
+                <p role="alert" className="mt-1 text-xs text-red-700">
+                  {docErrors.docNumber}
+                </p>
+              )}
+            </div>
+
+            <div>
+              <label
+                htmlFor="id-doc-expiry"
+                className="block text-xs font-medium text-[#0F1E36]"
+              >
+                Fecha de vencimiento
+              </label>
+              <input
+                id="id-doc-expiry"
+                type="date"
+                value={docExpiry}
+                onChange={(e) => setDocExpiry(e.target.value)}
+                className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] border border-[#CBD5E1] rounded-lg tabular-nums focus:outline-none focus:border-[#2B4C7E]"
+              />
+              {docErrors.expiryDate && (
+                <p role="alert" className="mt-1 text-xs text-red-700">
+                  {docErrors.expiryDate}
+                </p>
+              )}
+            </div>
+          </div>
+
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-1">
+            <div className="flex-1">
+              <label
+                htmlFor="id-doc-file"
+                className="inline-flex items-center gap-2 min-h-[42px] px-4 py-2 rounded-lg border border-dashed border-[#94A3B8] hover:border-[#2B4C7E] text-xs font-medium text-[#0F1E36] cursor-pointer bg-[#F8FAFC]"
+              >
+                <Upload className="w-4 h-4 text-[#2B4C7E]" aria-hidden="true" />
+                <span>
+                  {docFile ? `Archivo: ${docFile}` : 'Adjuntar foto o PDF del documento'}
+                </span>
+              </label>
+              <input
+                id="id-doc-file"
+                type="file"
+                accept="image/*,.pdf"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) setDocFile(file.name);
+                }}
+                className="sr-only"
+              />
+              {docErrors.fileName && (
+                <p role="alert" className="mt-1 text-xs text-red-700">
+                  {docErrors.fileName}
+                </p>
+              )}
+            </div>
+
+            <button
+              type="submit"
+              className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[#0F1E36] hover:bg-[#2B4C7E] text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
+            >
+              Enviar documento a validación
+            </button>
+          </div>
+        </form>
+      </section>
+
+      {/* Method 3: Driver's License */}
+      <section className="rounded-2xl border border-[#E2E8F0] bg-white p-6">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-[#E2E8F0]">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] flex items-center justify-center text-[#2B4C7E] shrink-0">
+              <CreditCard className="w-4 h-4" aria-hidden="true" />
+            </div>
+            <div>
+              <h3 className="font-display text-base font-bold text-[#0F1E36]">
+                03. Licencia de conducir vigente
+              </h3>
+              <p className="text-xs text-[#64748B]">
+                Requerida para conducir cualquier vehículo reservado en RUEDALO.
+              </p>
+            </div>
+          </div>
+          <StatusIndicator status={identity.license.status} />
+        </div>
+
+        <form
+          onSubmit={handleLicenseSubmit}
+          noValidate
+          className="mt-5 space-y-4"
+        >
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div>
+              <label
+                htmlFor="lic-number"
+                className="block text-xs font-medium text-[#0F1E36]"
+              >
+                Número de licencia
+              </label>
+              <input
+                id="lic-number"
+                type="text"
+                value={licNumber}
+                onChange={(e) => setLicNumber(e.target.value)}
+                placeholder="Ej. LIC-19482711"
+                className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#2B4C7E]"
+              />
+              {licErrors.licenseNumber && (
+                <p role="alert" className="mt-1 text-xs text-red-700">
+                  {licErrors.licenseNumber}
+                </p>
+              )}
+            </div>
+
+            <div>
+              <label
+                htmlFor="lic-grade"
+                className="block text-xs font-medium text-[#0F1E36]"
+              >
+                Grado / Tipo
+              </label>
+              <select
+                id="lic-grade"
+                value={licGrade}
+                onChange={(e) =>
+                  setLicGrade(e.target.value as DriverLicenseStep['grade'])
+                }
+                className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] bg-white border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#2B4C7E]"
+              >
+                <option value="3er grado">3er grado (Particular)</option>
+                <option value="4to grado">4to grado</option>
+                <option value="5to grado">5to grado</option>
+                <option value="Internacional">Licencia internacional</option>
+              </select>
+            </div>
+
+            <div>
+              <label
+                htmlFor="lic-expiry"
+                className="block text-xs font-medium text-[#0F1E36]"
+              >
+                Vencimiento
+              </label>
+              <input
+                id="lic-expiry"
+                type="date"
+                value={licExpiry}
+                onChange={(e) => setLicExpiry(e.target.value)}
+                className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] border border-[#CBD5E1] rounded-lg tabular-nums focus:outline-none focus:border-[#2B4C7E]"
+              />
+              {licErrors.expiryDate && (
+                <p role="alert" className="mt-1 text-xs text-red-700">
+                  {licErrors.expiryDate}
+                </p>
+              )}
+            </div>
+          </div>
+
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-1">
+            <div className="flex-1">
+              <label
+                htmlFor="lic-file"
+                className="inline-flex items-center gap-2 min-h-[42px] px-4 py-2 rounded-lg border border-dashed border-[#94A3B8] hover:border-[#2B4C7E] text-xs font-medium text-[#0F1E36] cursor-pointer bg-[#F8FAFC]"
+              >
+                <Upload className="w-4 h-4 text-[#2B4C7E]" aria-hidden="true" />
+                <span>
+                  {licFile ? `Archivo: ${licFile}` : 'Adjuntar foto de licencia vigente'}
+                </span>
+              </label>
+              <input
+                id="lic-file"
+                type="file"
+                accept="image/*,.pdf"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) setLicFile(file.name);
+                }}
+                className="sr-only"
+              />
+              {licErrors.fileName && (
+                <p role="alert" className="mt-1 text-xs text-red-700">
+                  {licErrors.fileName}
+                </p>
+              )}
+            </div>
+
+            <button
+              type="submit"
+              className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[#0F1E36] hover:bg-[#2B4C7E] text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
+            >
+              Enviar licencia a validación
+            </button>
+          </div>
+        </form>
+      </section>
+
+      {/* Method 4: Medical Certificate + Biometric Selfie */}
+      <section className="rounded-2xl border border-[#E2E8F0] bg-white p-6">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-[#E2E8F0]">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] flex items-center justify-center text-[#2B4C7E] shrink-0">
+              <Camera className="w-4 h-4" aria-hidden="true" />
+            </div>
+            <div>
+              <h3 className="font-display text-base font-bold text-[#0F1E36]">
+                04. Certificado médico vial y selfie biométrica
+              </h3>
+              <p className="text-xs text-[#64748B]">
+                Adjunta tu selfie sosteniendo tu documento junto al certificado
+                médico vial vigente.
+              </p>
+            </div>
+          </div>
+          <StatusIndicator status={identity.medicalSelfie.status} />
+        </div>
+
+        <form
+          onSubmit={handleMedicalSubmit}
+          noValidate
+          className="mt-5 space-y-4"
+        >
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label
+                htmlFor="med-number"
+                className="block text-xs font-medium text-[#0F1E36]"
+              >
+                Número de certificado médico vial
+              </label>
+              <input
+                id="med-number"
+                type="text"
+                value={medNumber}
+                onChange={(e) => setMedNumber(e.target.value)}
+                placeholder="Ej. CM-902418"
+                className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#2B4C7E]"
+              />
+              {medErrors.medicalCertNumber && (
+                <p role="alert" className="mt-1 text-xs text-red-700">
+                  {medErrors.medicalCertNumber}
+                </p>
+              )}
+            </div>
+
+            <div>
+              <label
+                htmlFor="med-expiry"
+                className="block text-xs font-medium text-[#0F1E36]"
+              >
+                Vencimiento del certificado
+              </label>
+              <input
+                id="med-expiry"
+                type="date"
+                value={medExpiry}
+                onChange={(e) => setMedExpiry(e.target.value)}
+                className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] border border-[#CBD5E1] rounded-lg tabular-nums focus:outline-none focus:border-[#2B4C7E]"
+              />
+              {medErrors.medicalExpiryDate && (
+                <p role="alert" className="mt-1 text-xs text-red-700">
+                  {medErrors.medicalExpiryDate}
+                </p>
+              )}
+            </div>
+          </div>
+
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-1">
+            <div className="flex-1">
+              <label
+                htmlFor="selfie-file"
+                className="inline-flex items-center gap-2 min-h-[42px] px-4 py-2 rounded-lg border border-dashed border-[#94A3B8] hover:border-[#2B4C7E] text-xs font-medium text-[#0F1E36] cursor-pointer bg-[#F8FAFC]"
+              >
+                <Camera className="w-4 h-4 text-[#2B4C7E]" aria-hidden="true" />
+                <span>
+                  {selfieFile
+                    ? `Selfie cargada: ${selfieFile}`
+                    : 'Subir selfie con documento'}
+                </span>
+              </label>
+              <input
+                id="selfie-file"
+                type="file"
+                accept="image/*"
+                capture="user"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) setSelfieFile(file.name);
+                }}
+                className="sr-only"
+              />
+              {medErrors.selfieFileName && (
+                <p role="alert" className="mt-1 text-xs text-red-700">
+                  {medErrors.selfieFileName}
+                </p>
+              )}
+            </div>
+
+            <button
+              type="submit"
+              className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[#0F1E36] hover:bg-[#2B4C7E] text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
+            >
+              Enviar selfie y certificado
+            </button>
+          </div>
+        </form>
+      </section>
+    </div>
+  );
+}
