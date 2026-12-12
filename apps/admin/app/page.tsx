@@ -1,37 +1,66 @@
-import { createAdminServiceClient, isR2Configured } from '@ruedalo/db';
+import { cookies } from 'next/headers';
+import { redirect } from 'next/navigation';
+import {
+  createAdminServiceClient,
+  createServerSupabaseClient,
+  isR2Configured,
+} from '@ruedalo/db';
+import AdminLogoutButton from '@/components/AdminLogoutButton';
 
 export const dynamic = 'force-dynamic';
 
-async function getDashboardStats() {
-  try {
-    const supabase = createAdminServiceClient();
-    const [profilesRes, vehiclesRes, bookingsRes, adminsRes] = await Promise.all([
-      supabase.from('profiles').select('id', { count: 'exact', head: true }),
-      supabase.from('vehicles').select('id', { count: 'exact', head: true }),
-      supabase.from('bookings').select('id', { count: 'exact', head: true }),
-      supabase.from('admin_users').select('id', { count: 'exact', head: true }),
-    ]);
+async function requireAuthenticatedAdmin() {
+  const cookieStore = await cookies();
+  const userClient = createServerSupabaseClient({
+    getAll() {
+      return cookieStore.getAll();
+    },
+    setAll(cookiesToSet) {
+      cookiesToSet.forEach(({ name, value, options }) => {
+        try {
+          cookieStore.set(name, value, options);
+        } catch {
+          // Ignored in Server Component
+        }
+      });
+    },
+  });
 
-    return {
-      connected: true,
-      profiles: profilesRes.count ?? 0,
-      vehicles: vehiclesRes.count ?? 0,
-      bookings: bookingsRes.count ?? 0,
-      admins: adminsRes.count ?? 0,
-    };
-  } catch {
-    return {
-      connected: false,
-      profiles: 0,
-      vehicles: 0,
-      bookings: 0,
-      admins: 0,
-    };
+  const { data: authData } = await userClient.auth.getUser();
+  if (!authData.user) {
+    redirect('/login');
   }
+
+  const adminClient = createAdminServiceClient();
+  const { data: adminUser } = await adminClient
+    .from('admin_users')
+    .select('id, full_name, email, admin_role, is_active')
+    .eq('id', authData.user.id)
+    .maybeSingle();
+
+  if (!adminUser || !adminUser.is_active) {
+    redirect('/login?error=not_admin');
+  }
+
+  return { adminUser, adminClient };
 }
 
 export default async function AdminHomePage() {
-  const stats = await getDashboardStats();
+  const { adminUser, adminClient } = await requireAuthenticatedAdmin();
+
+  const [profilesRes, vehiclesRes, bookingsRes, adminsRes] = await Promise.all([
+    adminClient.from('profiles').select('id', { count: 'exact', head: true }),
+    adminClient.from('vehicles').select('id', { count: 'exact', head: true }),
+    adminClient.from('bookings').select('id', { count: 'exact', head: true }),
+    adminClient.from('admin_users').select('id', { count: 'exact', head: true }),
+  ]);
+
+  const stats = {
+    profiles: profilesRes.count ?? 0,
+    vehicles: vehiclesRes.count ?? 0,
+    bookings: bookingsRes.count ?? 0,
+    admins: adminsRes.count ?? 0,
+  };
   const r2Ready = isR2Configured();
 
   const modules = [
@@ -76,21 +105,21 @@ export default async function AdminHomePage() {
             Rentalo / Ruedalo · Backoffice Admin
           </strong>
           <div style={{ fontSize: '0.82rem', color: '#94a3b8' }}>
-            Sistema aislado conectado directo a PostgreSQL (Supabase)
+            Sesión: {adminUser.full_name} ({adminUser.admin_role}) · {adminUser.email}
           </div>
         </div>
-        <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center' }}>
+        <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap' }}>
           <span
             style={{
               fontSize: '0.78rem',
               padding: '0.3rem 0.7rem',
               borderRadius: '999px',
-              background: stats.connected ? 'rgba(52,211,153,0.15)' : 'rgba(251,113,133,0.15)',
-              color: stats.connected ? '#34d399' : '#fb7185',
-              border: `1px solid ${stats.connected ? 'rgba(52,211,153,0.35)' : 'rgba(251,113,133,0.35)'}`,
+              background: 'rgba(52,211,153,0.15)',
+              color: '#34d399',
+              border: '1px solid rgba(52,211,153,0.35)',
             }}
           >
-            PostgreSQL: {stats.connected ? 'Conectado' : 'Sin conexión'}
+            PostgreSQL: Conectado
           </span>
           <span
             style={{
@@ -104,33 +133,7 @@ export default async function AdminHomePage() {
           >
             Cloudflare R2: {r2Ready ? 'Activo' : 'Parcial'}
           </span>
-          <a
-            href="/login"
-            style={{
-              fontSize: '0.8rem',
-              color: '#0b1020',
-              background: '#38bdf8',
-              fontWeight: 600,
-              textDecoration: 'none',
-              padding: '0.35rem 0.8rem',
-              borderRadius: '8px',
-            }}
-          >
-            {stats.admins === 0 ? 'Registrar 1er Admin' : 'Iniciar sesión'}
-          </a>
-          <a
-            href="/api/health"
-            style={{
-              fontSize: '0.8rem',
-              color: '#38bdf8',
-              textDecoration: 'none',
-              padding: '0.3rem 0.7rem',
-              border: '1px solid #334155',
-              borderRadius: '8px',
-            }}
-          >
-            /api/health
-          </a>
+          <AdminLogoutButton />
         </div>
       </header>
 
