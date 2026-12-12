@@ -2,6 +2,7 @@
 
 import { useMemo, useSyncExternalStore, useCallback, useEffect } from 'react';
 import { createBrowserSupabaseClient } from '@ruedalo/db';
+import { readFirstTouchUtm } from '@/lib/utm';
 import {
   createInitialIdentityState,
   type AuthProvider,
@@ -137,11 +138,20 @@ export function useAuthStore() {
 
         const { data: profile } = await supabase
           .from('profiles')
-          .select('full_name, phone_whatsapp, city, user_mode')
+          .select('full_name, phone_whatsapp, city, user_mode, attribution_first_touch')
           .eq('id', authUser.id)
           .maybeSingle();
 
         if (!active) return;
+
+        // Guardar UTM first-touch si existe localmente y aún no está en DB
+        const localUtm = readFirstTouchUtm();
+        if (localUtm && !profile?.attribution_first_touch) {
+          void supabase
+            .from('profiles')
+            .update({ attribution_first_touch: localUtm })
+            .eq('id', authUser.id);
+        }
 
         const providerRaw = authUser.app_metadata?.provider;
         const provider: AuthProvider =
@@ -220,7 +230,13 @@ export function useAuthStore() {
   );
 
   const updateProfile = useCallback(
-    (patch: Partial<Pick<UserAccount, 'fullName' | 'phone' | 'city' | 'role'>>) => {
+    async (
+      patch: Partial<Pick<UserAccount, 'fullName' | 'phone' | 'city' | 'role'>> & {
+        birthDate?: string;
+        nationalIdType?: 'V' | 'E' | 'P';
+        nationalIdNumber?: string;
+      }
+    ) => {
       setUser((prev) => (prev ? { ...prev, ...patch } : prev));
       if (patch.phone !== undefined) {
         setIdentity((prev) => ({
@@ -230,6 +246,32 @@ export function useAuthStore() {
             phone: patch.phone ?? prev.phone.phone,
           },
         }));
+      }
+
+      try {
+        const supabase = createBrowserSupabaseClient();
+        const { data } = await supabase.auth.getUser();
+        if (data.user) {
+          await supabase
+            .from('profiles')
+            .update({
+              ...(patch.fullName !== undefined ? { full_name: patch.fullName } : {}),
+              ...(patch.phone !== undefined ? { phone_whatsapp: patch.phone } : {}),
+              ...(patch.city !== undefined ? { city: patch.city } : {}),
+              ...(patch.role !== undefined ? { user_mode: patch.role } : {}),
+              ...(patch.birthDate !== undefined ? { birth_date: patch.birthDate || null } : {}),
+              ...(patch.nationalIdType !== undefined
+                ? { national_id_type: patch.nationalIdType }
+                : {}),
+              ...(patch.nationalIdNumber !== undefined
+                ? { national_id_number: patch.nationalIdNumber || null }
+                : {}),
+              updated_at: new Date().toISOString(),
+            })
+            .eq('id', data.user.id);
+        }
+      } catch {
+        // Ignore if not connected
       }
     },
     [setUser, setIdentity]

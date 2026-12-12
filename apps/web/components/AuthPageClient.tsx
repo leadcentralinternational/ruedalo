@@ -1,8 +1,9 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { captureFirstTouchUtm } from '@/lib/utm';
 import {
   Mail,
   Lock,
@@ -42,6 +43,10 @@ export default function AuthPageClient({ mode }: AuthPageClientProps) {
   const [authStatusMessage, setAuthStatusMessage] = useState<string | null>(null);
   const [authErrorMessage, setAuthErrorMessage] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  useEffect(() => {
+    captureFirstTouchUtm();
+  }, []);
 
   // Email login state
   const [loginEmail, setLoginEmail] = useState('');
@@ -460,12 +465,20 @@ export default function AuthPageClient({ mode }: AuthPageClientProps) {
                         </div>
 
                         <div>
-                          <label
-                            htmlFor="login-password"
-                            className="block text-xs font-medium text-[#0F1E36]"
-                          >
-                            Contraseña
-                          </label>
+                          <div className="flex items-center justify-between">
+                            <label
+                              htmlFor="login-password"
+                              className="block text-xs font-medium text-[#0F1E36]"
+                            >
+                              Contraseña
+                            </label>
+                            <Link
+                              href="/recuperar-clave"
+                              className="text-xs font-medium text-[#2B4C7E] hover:underline"
+                            >
+                              ¿Olvidaste tu contraseña?
+                            </Link>
+                          </div>
                           <div className="mt-1.5 relative">
                             <Lock
                               className="w-4 h-4 text-[#64748B] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"

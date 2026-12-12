@@ -105,6 +105,20 @@ export default async function AdminHomePage() {
             Cloudflare R2: {r2Ready ? 'Activo' : 'Parcial'}
           </span>
           <a
+            href="/login"
+            style={{
+              fontSize: '0.8rem',
+              color: '#0b1020',
+              background: '#38bdf8',
+              fontWeight: 600,
+              textDecoration: 'none',
+              padding: '0.35rem 0.8rem',
+              borderRadius: '8px',
+            }}
+          >
+            {stats.admins === 0 ? 'Registrar 1er Admin' : 'Iniciar sesión'}
+          </a>
+          <a
             href="/api/health"
             style={{
               fontSize: '0.8rem',
