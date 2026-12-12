@@ -1,6 +1,8 @@
 'use client';
 
-import { useMemo, useSyncExternalStore, useCallback } from 'react';
+import { useMemo, useSyncExternalStore, useCallback, useEffect } from 'react';
+import { createBrowserSupabaseClient } from '@ruedalo/db';
+import { readFirstTouchUtm } from '@/lib/utm';
 import {
   createInitialIdentityState,
   type AuthProvider,
@@ -120,6 +122,81 @@ export function useAuthStore() {
     VehicleVerificationRecord[]
   >(AUTH_STORAGE_KEYS.vehicleVerifications, EMPTY_ARRAY, emptyList);
 
+  // Sincronizar sesión real de Supabase Auth -> UserAccount + profiles
+  useEffect(() => {
+    let active = true;
+    let subscription: { unsubscribe: () => void } | null = null;
+
+    try {
+      const supabase = createBrowserSupabaseClient();
+
+      const syncSession = async () => {
+        const { data } = await supabase.auth.getUser();
+        if (!active) return;
+        const authUser = data.user;
+        if (!authUser) return;
+
+        const { data: profile } = await supabase
+          .from('profiles')
+          .select('full_name, phone_whatsapp, city, user_mode, attribution_first_touch')
+          .eq('id', authUser.id)
+          .maybeSingle();
+
+        if (!active) return;
+
+        // Guardar UTM first-touch si existe localmente y aún no está en DB
+        const localUtm = readFirstTouchUtm();
+        if (localUtm && !profile?.attribution_first_touch) {
+          void supabase
+            .from('profiles')
+            .update({ attribution_first_touch: localUtm })
+            .eq('id', authUser.id);
+        }
+
+        const providerRaw = authUser.app_metadata?.provider;
+        const provider: AuthProvider =
+          providerRaw === 'google' || providerRaw === 'apple' ? providerRaw : 'email';
+
+        setUser({
+          id: authUser.id,
+          fullName:
+            profile?.full_name ||
+            (authUser.user_metadata?.full_name as string | undefined) ||
+            (authUser.user_metadata?.name as string | undefined) ||
+            authUser.email?.split('@')[0] ||
+            'Usuario RUEDALO',
+          email: authUser.email ?? '',
+          phone:
+            profile?.phone_whatsapp ||
+            (authUser.user_metadata?.phone_whatsapp as string | undefined) ||
+            '',
+          city: profile?.city || 'Caracas',
+          role: (profile?.user_mode as UserRole | undefined) || 'ambos',
+          provider,
+          createdAt: authUser.created_at,
+        });
+      };
+
+      void syncSession();
+
+      const { data: listener } = supabase.auth.onAuthStateChange((event) => {
+        if (event === 'SIGNED_OUT') {
+          setUser(null);
+        } else if (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') {
+          void syncSession();
+        }
+      });
+      subscription = listener.subscription;
+    } catch {
+      // Si faltan variables en build/test, mantiene modo local
+    }
+
+    return () => {
+      active = false;
+      subscription?.unsubscribe();
+    };
+  }, [setUser]);
+
   const signIn = useCallback(
     (params: {
       fullName: string;
@@ -153,7 +230,13 @@ export function useAuthStore() {
   );
 
   const updateProfile = useCallback(
-    (patch: Partial<Pick<UserAccount, 'fullName' | 'phone' | 'city' | 'role'>>) => {
+    async (
+      patch: Partial<Pick<UserAccount, 'fullName' | 'phone' | 'city' | 'role'>> & {
+        birthDate?: string;
+        nationalIdType?: 'V' | 'E' | 'P';
+        nationalIdNumber?: string;
+      }
+    ) => {
       setUser((prev) => (prev ? { ...prev, ...patch } : prev));
       if (patch.phone !== undefined) {
         setIdentity((prev) => ({
@@ -164,13 +247,105 @@ export function useAuthStore() {
           },
         }));
       }
+
+      try {
+        const supabase = createBrowserSupabaseClient();
+        const { data } = await supabase.auth.getUser();
+        if (data.user) {
+          await supabase
+            .from('profiles')
+            .update({
+              ...(patch.fullName !== undefined ? { full_name: patch.fullName } : {}),
+              ...(patch.phone !== undefined ? { phone_whatsapp: patch.phone } : {}),
+              ...(patch.city !== undefined ? { city: patch.city } : {}),
+              ...(patch.role !== undefined ? { user_mode: patch.role } : {}),
+              ...(patch.birthDate !== undefined ? { birth_date: patch.birthDate || null } : {}),
+              ...(patch.nationalIdType !== undefined
+                ? { national_id_type: patch.nationalIdType }
+                : {}),
+              ...(patch.nationalIdNumber !== undefined
+                ? { national_id_number: patch.nationalIdNumber || null }
+                : {}),
+              updated_at: new Date().toISOString(),
+            })
+            .eq('id', data.user.id);
+        }
+      } catch {
+        // Ignore if not connected
+      }
     },
     [setUser, setIdentity]
   );
 
-  const signOut = useCallback(() => {
+  const signOut = useCallback(async () => {
+    try {
+      const supabase = createBrowserSupabaseClient();
+      await supabase.auth.signOut();
+    } catch {
+      // Ignore if client unavailable
+    }
     setUser(null);
   }, [setUser]);
+
+  const signInWithEmail = useCallback(
+    async (params: { email: string; password: string }) => {
+      const supabase = createBrowserSupabaseClient();
+      const { data, error } = await supabase.auth.signInWithPassword({
+        email: params.email.trim().toLowerCase(),
+        password: params.password,
+      });
+      if (error) throw error;
+      return data;
+    },
+    []
+  );
+
+  const signUpWithEmail = useCallback(
+    async (params: {
+      fullName: string;
+      email: string;
+      phone: string;
+      password: string;
+      role: UserRole;
+    }) => {
+      const supabase = createBrowserSupabaseClient();
+      const redirectTo =
+        typeof window !== 'undefined'
+          ? `${window.location.origin}/auth/callback`
+          : undefined;
+
+      const { data, error } = await supabase.auth.signUp({
+        email: params.email.trim().toLowerCase(),
+        password: params.password,
+        options: {
+          emailRedirectTo: redirectTo,
+          data: {
+            full_name: params.fullName.trim(),
+            phone_whatsapp: params.phone.trim(),
+            user_mode: params.role,
+          },
+        },
+      });
+      if (error) throw error;
+      return data;
+    },
+    []
+  );
+
+  const signInWithGoogle = useCallback(async (nextPath = '/perfil') => {
+    const supabase = createBrowserSupabaseClient();
+    const redirectTo =
+      typeof window !== 'undefined'
+        ? `${window.location.origin}/auth/callback?next=${encodeURIComponent(nextPath)}`
+        : undefined;
+
+    const { data, error } = await supabase.auth.signInWithOAuth({
+      provider: 'google',
+      options: { redirectTo },
+    });
+    if (error) throw error;
+    return data;
+  }, []);
 
   const submitIdentityDocument = useCallback(
     (payload: Omit<IdentityDocumentStep, 'status' | 'updatedAt'>) => {
@@ -248,6 +423,9 @@ export function useAuthStore() {
     identity,
     vehicleVerifications,
     signIn,
+    signInWithEmail,
+    signUpWithEmail,
+    signInWithGoogle,
     updateProfile,
     signOut,
     submitIdentityDocument,

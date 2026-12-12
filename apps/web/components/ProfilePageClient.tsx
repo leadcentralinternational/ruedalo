@@ -50,6 +50,10 @@ export default function ProfilePageClient() {
   const [editPhone, setEditPhone] = useState<string | null>(null);
   const [editCity, setEditCity] = useState<string | null>(null);
   const [editRole, setEditRole] = useState<UserRole | null>(null);
+  const [editBirthDate, setEditBirthDate] = useState('');
+  const [editDocType, setEditDocType] = useState<'V' | 'E' | 'P'>('V');
+  const [editDocNumber, setEditDocNumber] = useState('');
+  const [profileError, setProfileError] = useState<string | null>(null);
   const [savedNotice, setSavedNotice] = useState(false);
 
   const identityProgress = computeIdentityProgress(identity);
@@ -99,14 +103,39 @@ export default function ProfilePageClient() {
   const currentCity = editCity ?? user.city;
   const currentRole = editRole ?? user.role;
 
-  const handleSaveProfile = (e: React.FormEvent) => {
+  const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (currentName.trim().length < 2) return;
-    updateProfile({
+    setProfileError(null);
+    setSavedNotice(false);
+
+    if (currentName.trim().length < 2) {
+      setProfileError('Ingresa tu nombre y apellido.');
+      return;
+    }
+
+    if (editBirthDate) {
+      const birth = new Date(editBirthDate);
+      const today = new Date();
+      let age = today.getFullYear() - birth.getFullYear();
+      const m = today.getMonth() - birth.getMonth();
+      if (m < 0 || (m === 0 && today.getDate() < birth.getDate())) {
+        age -= 1;
+      }
+      if (Number.isNaN(age) || age < 21) {
+        setProfileError('Debes tener al menos 21 años para alquilar o publicar en RUEDALO.');
+        return;
+      }
+    }
+
+    await updateProfile({
       fullName: currentName.trim(),
       phone: currentPhone.trim(),
       city: currentCity.trim(),
       role: currentRole,
+      ...(editBirthDate ? { birthDate: editBirthDate } : {}),
+      ...(editDocNumber.trim()
+        ? { nationalIdType: editDocType, nationalIdNumber: editDocNumber.trim() }
+        : {}),
     });
     setSavedNotice(true);
   };
@@ -242,6 +271,15 @@ export default function ProfilePageClient() {
                   </p>
                 </div>
 
+                {profileError && (
+                  <div
+                    role="alert"
+                    className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700"
+                  >
+                    {profileError}
+                  </div>
+                )}
+
                 {savedNotice && (
                   <div
                     role="status"
@@ -335,6 +373,69 @@ export default function ProfilePageClient() {
                       <option value="anfitrion">Anfitrión (Publicar carros)</option>
                       <option value="ambos">Conductor y Anfitrión</option>
                     </select>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div>
+                    <label
+                      htmlFor="prof-birth"
+                      className="block text-xs font-medium text-[#0F1E36]"
+                    >
+                      Fecha de nacimiento (mín. 21 años)
+                    </label>
+                    <input
+                      id="prof-birth"
+                      type="date"
+                      value={editBirthDate}
+                      onChange={(e) => {
+                        setEditBirthDate(e.target.value);
+                        setSavedNotice(false);
+                      }}
+                      className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#2B4C7E]"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="prof-doc-type"
+                      className="block text-xs font-medium text-[#0F1E36]"
+                    >
+                      Tipo de documento
+                    </label>
+                    <select
+                      id="prof-doc-type"
+                      value={editDocType}
+                      onChange={(e) => {
+                        setEditDocType(e.target.value as 'V' | 'E' | 'P');
+                        setSavedNotice(false);
+                      }}
+                      className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] bg-white border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#2B4C7E]"
+                    >
+                      <option value="V">Cédula (V)</option>
+                      <option value="E">Cédula Extranjero (E)</option>
+                      <option value="P">Pasaporte (P)</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="prof-doc-number"
+                      className="block text-xs font-medium text-[#0F1E36]"
+                    >
+                      Número de Cédula / Pasaporte
+                    </label>
+                    <input
+                      id="prof-doc-number"
+                      type="text"
+                      value={editDocNumber}
+                      onChange={(e) => {
+                        setEditDocNumber(e.target.value);
+                        setSavedNotice(false);
+                      }}
+                      placeholder="Ej. 24567890"
+                      className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#2B4C7E]"
+                    />
                   </div>
                 </div>
 

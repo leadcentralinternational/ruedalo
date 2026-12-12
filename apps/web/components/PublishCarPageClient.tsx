@@ -4,9 +4,11 @@ import { useState } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
 import { useSearchParams } from 'next/navigation';
-import { CheckCircle2, ShieldCheck, ArrowRight, Check } from 'lucide-react';
+import { CheckCircle2, ShieldCheck, ArrowRight, Check, Upload } from 'lucide-react';
 import Navbar from '@/components/Navbar';
 import Footer from '@/components/Footer';
+import { createBrowserSupabaseClient } from '@ruedalo/db';
+import { uploadVehiclePhotoToR2 } from '@/lib/storage-client';
 import { useRuedaloStore } from '@/lib/use-ruedalo-store';
 import {
   calculateHostEarnings,
@@ -60,6 +62,10 @@ export default function PublishCarPageClient() {
   });
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [publishedVehicle, setPublishedVehicle] = useState<Vehicle | null>(null);
+  const [photoFile, setPhotoFile] = useState<File | null>(null);
+  const [photoPreviewUrl, setPhotoPreviewUrl] = useState<string | null>(null);
+  const [isPublishing, setIsPublishing] = useState(false);
+  const [publishNotice, setPublishNotice] = useState<string | null>(null);
 
   const parsedRate = Number(form.dailyRate) || 0;
   const hostNetDaily = Math.round(parsedRate * 0.8);
@@ -68,20 +74,89 @@ export default function PublishCarPageClient() {
     daysPerMonth: 12,
   });
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setPublishNotice(null);
     const validationErrors = validateHostListingForm(form);
     if (Object.keys(validationErrors).length > 0) {
       setErrors(validationErrors);
       return;
     }
 
+    setIsPublishing(true);
     const rateNum = Math.round(Number(form.dailyRate));
     const yearNum = Number(form.year);
     const seatsNum = Math.max(2, Math.min(9, Number(form.seats) || 5));
+    const localVehicleId = `veh-host-${Date.now()}`;
+
+    let finalImageUrl = CATEGORY_FALLBACK_IMAGE[form.category];
+    let uploadedObjectKey: string | null = null;
+
+    try {
+      if (photoFile) {
+        const uploaded = await uploadVehiclePhotoToR2({
+          vehicleId: localVehicleId,
+          file: photoFile,
+        });
+        uploadedObjectKey = uploaded.objectKey;
+        if (uploaded.publicUrl.startsWith('http')) {
+          finalImageUrl = uploaded.publicUrl;
+        }
+      }
+
+      const supabase = createBrowserSupabaseClient();
+      const { data: authData } = await supabase.auth.getUser();
+      if (authData.user) {
+        const bodyTypeMap: Record<HostCategory, string> = {
+          SUV: 'suv',
+          Sedán: 'sedan',
+          '4x4': '4x4',
+          Eléctricos: 'suv',
+          Deportivos: 'sedan',
+        };
+        const { data: insertedVehicle, error: vehErr } = await supabase
+          .from('vehicles')
+          .insert({
+            host_id: authData.user.id,
+            status: 'pending_review',
+            make: form.brand.trim(),
+            model: form.model.trim(),
+            year: yearNum,
+            plate: `TMP-${Date.now().toString().slice(-6)}`,
+            body_type: bodyTypeMap[form.category] ?? 'sedan',
+            transmission: form.transmission === 'Automático' ? 'automatic' : 'manual',
+            fuel_type: form.fuel,
+            seats: seatsNum,
+            city: form.city.trim(),
+            airport_delivery_available: form.airportDelivery,
+            daily_rate_usd: rateNum,
+            security_deposit_usd: Math.max(120, Math.round(rateNum * 2)),
+          })
+          .select('id')
+          .single();
+
+        if (!vehErr && insertedVehicle && uploadedObjectKey) {
+          await supabase.from('vehicle_photos').insert({
+            vehicle_id: insertedVehicle.id,
+            object_key: uploadedObjectKey,
+            public_url: finalImageUrl,
+            is_cover: true,
+            sort_order: 0,
+          });
+        }
+      }
+    } catch (err) {
+      setPublishNotice(
+        err instanceof Error
+          ? err.message
+          : 'Se publicó en vista previa local; revisa la conexión de almacenamiento.'
+      );
+    } finally {
+      setIsPublishing(false);
+    }
 
     const newVehicle: Vehicle = {
-      id: `veh-host-${Date.now()}`,
+      id: localVehicleId,
       title: `${form.brand.trim()} ${form.model.trim()}`,
       brand: form.brand.trim(),
       model: form.model.trim(),
@@ -97,7 +172,7 @@ export default function PublishCarPageClient() {
       transmission: form.transmission,
       fuel: form.fuel,
       mileagePolicy: '300 km/día incluidos',
-      imageUrl: CATEGORY_FALLBACK_IMAGE[form.category],
+      imageUrl: photoPreviewUrl ?? finalImageUrl,
       hostName: form.hostName.trim(),
       hostTrips: 1,
       hostResponseMinutes: 10,
@@ -568,14 +643,54 @@ export default function PublishCarPageClient() {
                       </p>
                     )}
                   </div>
+
+                  <div>
+                    <label
+                      htmlFor="host-photo"
+                      className="block text-xs font-medium text-[#0F1E36]"
+                    >
+                      Foto principal del vehículo (subida directa a Cloudflare R2)
+                    </label>
+                    <label
+                      htmlFor="host-photo"
+                      className="mt-1.5 flex items-center gap-3 px-4 py-3 border border-dashed border-[#CBD5E1] rounded-lg cursor-pointer hover:border-[#2B4C7E] bg-[#F8FAFC]"
+                    >
+                      <Upload className="w-4 h-4 text-[#2B4C7E] shrink-0" aria-hidden="true" />
+                      <span className="text-xs text-[#0F1E36] truncate">
+                        {photoFile
+                          ? `Seleccionada: ${photoFile.name}`
+                          : 'Seleccionar imagen JPEG, PNG o WebP'}
+                      </span>
+                      <input
+                        id="host-photo"
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp"
+                        className="sr-only"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0] ?? null;
+                          setPhotoFile(file);
+                          if (file) {
+                            setPhotoPreviewUrl(URL.createObjectURL(file));
+                          }
+                        }}
+                      />
+                    </label>
+                  </div>
                 </section>
+
+                {publishNotice && (
+                  <p role="alert" className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3.5 py-2.5">
+                    {publishNotice}
+                  </p>
+                )}
 
                 <div className="pt-2 flex flex-col sm:flex-row items-center gap-3">
                   <button
                     type="submit"
-                    className="w-full sm:w-auto min-h-[48px] px-7 py-3 rounded-xl bg-[#00B4D8] hover:bg-[#00A2C4] text-[#0F1E36] font-semibold text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F1E36]"
+                    disabled={isPublishing}
+                    className="w-full sm:w-auto min-h-[48px] px-7 py-3 rounded-xl bg-[#00B4D8] hover:bg-[#00A2C4] disabled:opacity-60 text-[#0F1E36] font-semibold text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F1E36]"
                   >
-                    Publicar vehículo ahora
+                    {isPublishing ? 'Subiendo foto y publicando...' : 'Publicar vehículo ahora'}
                   </button>
                   <Link
                     href="/anfitriones"

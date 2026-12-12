@@ -1,6 +1,8 @@
 'use client';
 
 import { useState } from 'react';
+import { createBrowserSupabaseClient } from '@ruedalo/db';
+import { uploadPrivateKycDocument } from '@/lib/storage-client';
 import {
   CheckCircle2,
   Clock,
@@ -83,6 +85,7 @@ export default function IdentityVerificationSection({
   const [docNumber, setDocNumber] = useState(identity.document.docNumber);
   const [docExpiry, setDocExpiry] = useState(identity.document.expiryDate);
   const [docFile, setDocFile] = useState(identity.document.fileName);
+  const [docRawFile, setDocRawFile] = useState<File | null>(null);
   const [docErrors, setDocErrors] = useState<Record<string, string>>({});
 
   // 3. License state
@@ -92,6 +95,7 @@ export default function IdentityVerificationSection({
   );
   const [licExpiry, setLicExpiry] = useState(identity.license.expiryDate);
   const [licFile, setLicFile] = useState(identity.license.fileName);
+  const [licRawFile, setLicRawFile] = useState<File | null>(null);
   const [licErrors, setLicErrors] = useState<Record<string, string>>({});
 
   // 4. Medical + Selfie state
@@ -104,6 +108,7 @@ export default function IdentityVerificationSection({
   const [selfieFile, setSelfieFile] = useState(
     identity.medicalSelfie.selfieFileName
   );
+  const [selfieRawFile, setSelfieRawFile] = useState<File | null>(null);
   const [medErrors, setMedErrors] = useState<Record<string, string>>({});
 
   const handleSendOtp = () => {
@@ -132,7 +137,7 @@ export default function IdentityVerificationSection({
     onVerifyPhone(phoneInput.trim());
   };
 
-  const handleDocSubmit = (e: React.FormEvent) => {
+  const handleDocSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const errs = validateIdentityDocument({
       docNumber,
@@ -144,6 +149,26 @@ export default function IdentityVerificationSection({
       return;
     }
     setDocErrors({});
+    try {
+      const supabase = createBrowserSupabaseClient();
+      const { data } = await supabase.auth.getUser();
+      if (data.user && docRawFile) {
+        await uploadPrivateKycDocument({
+          userId: data.user.id,
+          docType: 'id_front',
+          file: docRawFile,
+        });
+        await supabase
+          .from('profiles')
+          .update({
+            national_id_type: docType === 'Pasaporte' ? 'P' : 'V',
+            national_id_number: docNumber.trim(),
+          })
+          .eq('id', data.user.id);
+      }
+    } catch {
+      // Mantiene flujo local si aún no hay sesión real
+    }
     onSubmitDocument({
       docType,
       docNumber: docNumber.trim(),
@@ -152,7 +177,7 @@ export default function IdentityVerificationSection({
     });
   };
 
-  const handleLicenseSubmit = (e: React.FormEvent) => {
+  const handleLicenseSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const errs = validateDriverLicense({
       licenseNumber: licNumber,
@@ -164,6 +189,27 @@ export default function IdentityVerificationSection({
       return;
     }
     setLicErrors({});
+    try {
+      const supabase = createBrowserSupabaseClient();
+      const { data } = await supabase.auth.getUser();
+      if (data.user && licRawFile) {
+        await uploadPrivateKycDocument({
+          userId: data.user.id,
+          docType: 'license_front',
+          file: licRawFile,
+        });
+        await supabase
+          .from('profiles')
+          .update({
+            driver_license_number: licNumber.trim(),
+            driver_license_grade: licGrade,
+            driver_license_expires_at: licExpiry || null,
+          })
+          .eq('id', data.user.id);
+      }
+    } catch {
+      // Mantiene flujo local si aún no hay sesión real
+    }
     onSubmitLicense({
       licenseNumber: licNumber.trim(),
       grade: licGrade,
@@ -172,7 +218,7 @@ export default function IdentityVerificationSection({
     });
   };
 
-  const handleMedicalSubmit = (e: React.FormEvent) => {
+  const handleMedicalSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const errs = validateMedicalSelfie({
       medicalCertNumber: medNumber,
@@ -182,6 +228,19 @@ export default function IdentityVerificationSection({
     if (Object.keys(errs).length > 0) {
       setMedErrors(errs);
       return;
+    }
+    try {
+      const supabase = createBrowserSupabaseClient();
+      const { data } = await supabase.auth.getUser();
+      if (data.user && selfieRawFile) {
+        await uploadPrivateKycDocument({
+          userId: data.user.id,
+          docType: 'selfie_with_id',
+          file: selfieRawFile,
+        });
+      }
+    } catch {
+      // Mantiene flujo local si aún no hay sesión real
     }
     setMedErrors({});
     onSubmitMedicalSelfie({
@@ -420,7 +479,10 @@ export default function IdentityVerificationSection({
                 accept="image/*,.pdf"
                 onChange={(e) => {
                   const file = e.target.files?.[0];
-                  if (file) setDocFile(file.name);
+                  if (file) {
+                    setDocFile(file.name);
+                    setDocRawFile(file);
+                  }
                 }}
                 className="sr-only"
               />
@@ -549,7 +611,10 @@ export default function IdentityVerificationSection({
                 accept="image/*,.pdf"
                 onChange={(e) => {
                   const file = e.target.files?.[0];
-                  if (file) setLicFile(file.name);
+                  if (file) {
+                    setLicFile(file.name);
+                    setLicRawFile(file);
+                  }
                 }}
                 className="sr-only"
               />
@@ -660,7 +725,10 @@ export default function IdentityVerificationSection({
                 capture="user"
                 onChange={(e) => {
                   const file = e.target.files?.[0];
-                  if (file) setSelfieFile(file.name);
+                  if (file) {
+                    setSelfieFile(file.name);
+                    setSelfieRawFile(file);
+                  }
                 }}
                 className="sr-only"
               />
