@@ -32,12 +32,16 @@ interface AuthPageClientProps {
 
 export default function AuthPageClient({ mode }: AuthPageClientProps) {
   const router = useRouter();
-  const { user, signIn } = useAuthStore();
+  const { user, signIn, signInWithEmail, signUpWithEmail, signInWithGoogle } =
+    useAuthStore();
 
   const [socialStep, setSocialStep] = useState<'google' | 'apple' | null>(null);
   const [socialName, setSocialName] = useState('');
   const [socialEmail, setSocialEmail] = useState('');
   const [socialError, setSocialError] = useState<string | null>(null);
+  const [authStatusMessage, setAuthStatusMessage] = useState<string | null>(null);
+  const [authErrorMessage, setAuthErrorMessage] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   // Email login state
   const [loginEmail, setLoginEmail] = useState('');
@@ -53,16 +57,31 @@ export default function AuthPageClient({ mode }: AuthPageClientProps) {
 
   const [errors, setErrors] = useState<Record<string, string>>({});
 
-  const openSocialProvider = (provider: 'google' | 'apple') => {
-    setSocialStep(provider);
+  const openSocialProvider = async (provider: 'google' | 'apple') => {
+    setAuthErrorMessage(null);
+    setAuthStatusMessage(null);
     setSocialError(null);
+
     if (provider === 'google') {
-      setSocialName('Andrés Herrera');
-      setSocialEmail('andres.herrera@gmail.com');
-    } else {
-      setSocialName('Valeria Gómez');
-      setSocialEmail('valeria.gomez@icloud.com');
+      setIsSubmitting(true);
+      try {
+        await signInWithGoogle('/perfil');
+      } catch (err) {
+        const msg =
+          err instanceof Error ? err.message : 'No se pudo iniciar con Google.';
+        setAuthErrorMessage(
+          msg.toLowerCase().includes('provider') || msg.toLowerCase().includes('enabled')
+            ? 'Google OAuth aún no está habilitado en Supabase Auth; puedes registrarte o ingresar con correo y clave.'
+            : msg
+        );
+        setIsSubmitting(false);
+      }
+      return;
     }
+
+    setSocialStep(provider);
+    setSocialName('Valeria Gómez');
+    setSocialEmail('valeria.gomez@icloud.com');
   };
 
   const handleSocialSubmit = (e: React.FormEvent) => {
@@ -84,8 +103,10 @@ export default function AuthPageClient({ mode }: AuthPageClientProps) {
     router.push('/perfil');
   };
 
-  const handleLoginSubmit = (e: React.FormEvent) => {
+  const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setAuthErrorMessage(null);
+    setAuthStatusMessage(null);
     const validationErrors = validateLoginForm({
       email: loginEmail,
       password: loginPassword,
@@ -95,21 +116,23 @@ export default function AuthPageClient({ mode }: AuthPageClientProps) {
       return;
     }
     setErrors({});
-    const derivedName = loginEmail
-      .split('@')[0]
-      .replace(/[._-]+/g, ' ')
-      .replace(/\b\w/g, (ch) => ch.toUpperCase());
-
-    signIn({
-      fullName: derivedName || 'Usuario RUEDALO',
-      email: loginEmail,
-      provider: 'email',
-    });
-    router.push('/perfil');
+    setIsSubmitting(true);
+    try {
+      await signInWithEmail({ email: loginEmail, password: loginPassword });
+      router.push('/perfil');
+    } catch (err) {
+      setAuthErrorMessage(
+        err instanceof Error ? err.message : 'Correo o contraseña inválidos.'
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
-  const handleRegisterSubmit = (e: React.FormEvent) => {
+  const handleRegisterSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setAuthErrorMessage(null);
+    setAuthStatusMessage(null);
     const validationErrors = validateRegisterForm({
       fullName,
       email: regEmail,
@@ -122,14 +145,29 @@ export default function AuthPageClient({ mode }: AuthPageClientProps) {
       return;
     }
     setErrors({});
-    signIn({
-      fullName,
-      email: regEmail,
-      phone: regPhone,
-      role: regRole,
-      provider: 'email',
-    });
-    router.push('/perfil');
+    setIsSubmitting(true);
+    try {
+      const data = await signUpWithEmail({
+        fullName,
+        email: regEmail,
+        phone: regPhone,
+        password: regPassword,
+        role: regRole,
+      });
+      if (data.session) {
+        router.push('/perfil');
+      } else {
+        setAuthStatusMessage(
+          '¡Cuenta creada! Revisa tu bandeja de entrada para confirmar tu correo antes de iniciar sesión.'
+        );
+      }
+    } catch (err) {
+      setAuthErrorMessage(
+        err instanceof Error ? err.message : 'No se pudo completar el registro.'
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -247,6 +285,24 @@ export default function AuthPageClient({ mode }: AuthPageClientProps) {
                     </Link>
                   </div>
                 </div>
+
+                {authErrorMessage && (
+                  <div
+                    role="alert"
+                    className="mt-4 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700"
+                  >
+                    {authErrorMessage}
+                  </div>
+                )}
+
+                {authStatusMessage && (
+                  <div
+                    role="status"
+                    className="mt-4 rounded-lg border border-[#00B4D8]/40 bg-[#F0FDFA] px-3.5 py-2.5 text-xs text-[#0F1E36]"
+                  >
+                    {authStatusMessage}
+                  </div>
+                )}
 
                 {socialStep ? (
                   <form
