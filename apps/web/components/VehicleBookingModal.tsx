@@ -16,6 +16,7 @@ import {
   Gauge,
 } from 'lucide-react';
 import { createBrowserSupabaseClient } from '@ruedalo/db';
+import { uploadPaymentReceipt } from '@/lib/storage-client';
 import { useAuthStore } from '@/lib/use-auth-store';
 import {
   PROTECTION_PLANS,
@@ -58,6 +59,18 @@ export default function VehicleBookingModal({
   const [protectionPlan, setProtectionPlan] =
     useState<ProtectionPlanId>('basica');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('Zelle');
+  const [dbMethods, setDbMethods] = useState<
+    { id: string; name: string; fields_json: { label: string; value: string }[] }[]
+  >([]);
+  const [selectedMethodName, setSelectedMethodName] = useState<string>('Zelle');
+  const [paymentReference, setPaymentReference] = useState('');
+  const [paymentDate, setPaymentDate] = useState(
+    () => new Date().toISOString().slice(0, 10)
+  );
+  const [receiptFile, setReceiptFile] = useState<File | null>(null);
+  const [acceptedTerms, setAcceptedTerms] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [driverName, setDriverName] = useState('');
   const [driverEmail, setDriverEmail] = useState('');
   const [driverPhone, setDriverPhone] = useState('');
@@ -79,20 +92,39 @@ export default function VehicleBookingModal({
       setKycStatus(null);
       return;
     }
+    setDriverName((prev) => prev || user.fullName);
+    setDriverEmail((prev) => prev || user.email);
+    setDriverPhone((prev) => prev || user.phone);
     let active = true;
     const supabase = createBrowserSupabaseClient();
-    supabase
-      .from('clients')
-      .select('kyc_status')
-      .eq('id', user.id)
-      .maybeSingle()
-      .then(({ data }) => {
-        if (active) setKycStatus(data?.kyc_status ?? 'not_submitted');
-      });
+    Promise.all([
+      supabase
+        .from('clients')
+        .select('kyc_status')
+        .eq('id', user.id)
+        .maybeSingle(),
+      supabase
+        .from('payment_methods')
+        .select('id, name, fields_json')
+        .eq('is_active', true)
+        .order('created_at', { ascending: true }),
+    ]).then(([profRes, methodsRes]) => {
+      if (!active) return;
+      setKycStatus(profRes.data?.kyc_status ?? 'not_submitted');
+      const methods = (methodsRes.data ?? []) as {
+        id: string;
+        name: string;
+        fields_json: { label: string; value: string }[];
+      }[];
+      setDbMethods(methods);
+      if (methods.length > 0) {
+        setSelectedMethodName(methods[0].name);
+      }
+    });
     return () => {
       active = false;
     };
-  }, [user?.id]);
+  }, [user?.id, user?.fullName, user?.email, user?.phone]);
 
   const rawDays = calculateTripDays(startDate, endDate);
   const pricing = calculateTripPricing({
@@ -102,8 +134,9 @@ export default function VehicleBookingModal({
     depositAmount: vehicle.depositAmount,
   });
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setSubmitError(null);
     const validationErrors = validateBookingForm({
       driverName,
       driverEmail,
@@ -113,39 +146,117 @@ export default function VehicleBookingModal({
       endDate,
     });
 
+    if (paymentReference.trim().length < 4) {
+      validationErrors.paymentReference = 'Ingresa el número de referencia del pago.';
+    }
+    if (!paymentDate) {
+      validationErrors.paymentDate = 'Indica la fecha en que realizaste el pago.';
+    }
+    if (!receiptFile) {
+      validationErrors.receiptFile = 'Adjunta la imagen del comprobante de pago.';
+    }
+    if (!acceptedTerms) {
+      validationErrors.terms = 'Debes aceptar los Términos y Condiciones.';
+    }
+
     if (Object.keys(validationErrors).length > 0) {
       setErrors(validationErrors);
       return;
     }
 
-    const record: BookingRecord = {
-      id: `bk-${Date.now()}`,
-      code: generateBookingCode(),
-      vehicleId: vehicle.id,
-      vehicleTitle: vehicle.title,
-      vehicleImage: vehicle.imageUrl,
-      city: vehicle.city,
-      hostName: vehicle.hostName,
-      pickupZone: vehicle.pickupZone,
-      startDate,
-      endDate,
-      days: rawDays,
-      protectionPlan,
-      paymentMethod,
-      driverName: driverName.trim(),
-      driverEmail: driverEmail.trim(),
-      driverPhone: driverPhone.trim(),
-      driverLicense: driverLicense.trim(),
-      tripTotal: pricing.tripTotal,
-      refundableDeposit: pricing.refundableDeposit,
-      totalDueNow: pricing.totalDueNow,
-      status: 'Confirmada',
-      createdAt: new Date().toISOString(),
-    };
+    if (!user?.id) return;
+    setIsSubmitting(true);
+    const bookingCode = generateBookingCode();
 
-    onConfirmBooking(record);
-    setConfirmedBooking(record);
-    setErrors({});
+    try {
+      const { storagePath } = await uploadPaymentReceipt({
+        userId: user.id,
+        bookingCode,
+        file: receiptFile!,
+      });
+
+      const supabase = createBrowserSupabaseClient();
+      const { data: insertedBooking, error: bkErr } = await supabase
+        .from('bookings')
+        .insert({
+          booking_code: bookingCode,
+          vehicle_id: vehicle.id,
+          guest_id: user.id,
+          host_id: vehicle.hostId || user.id,
+          trip_range: `[${startDate}T12:00:00Z,${endDate}T12:00:00Z)`,
+          status: 'payment_under_review',
+          days_count: Math.max(1, rawDays),
+          daily_rate_usd: vehicle.dailyRate,
+          subtotal_usd: pricing.baseSubtotal,
+          guest_service_fee_usd: pricing.serviceFee,
+          host_commission_usd: Math.round(pricing.baseSubtotal * 0.2),
+          security_deposit_usd: pricing.refundableDeposit,
+          total_payable_usd: pricing.totalDueNow,
+          host_net_payout_usd: Math.round(pricing.baseSubtotal * 0.8),
+        })
+        .select('id')
+        .single();
+
+      if (bkErr || !insertedBooking) {
+        throw new Error(
+          bkErr?.message?.includes('no_overlapping_active_bookings')
+            ? 'Este vehículo ya no está disponible en esas fechas (incluye 2 días de seguridad tras la última reserva).'
+            : bkErr?.message ?? 'No se pudo registrar la reserva.'
+        );
+      }
+
+      const { error: payErr } = await supabase.from('payments').insert({
+        booking_id: insertedBooking.id,
+        user_id: user.id,
+        method: selectedMethodName,
+        mode: 'manual_assisted',
+        amount_usd: pricing.totalDueNow,
+        reference_code: paymentReference.trim(),
+        paid_at_date: paymentDate,
+        receipt_storage_path: storagePath,
+        terms_accepted_at: new Date().toISOString(),
+        status: 'under_review',
+      });
+
+      if (payErr) {
+        throw new Error(payErr.message);
+      }
+
+      const record: BookingRecord = {
+        id: insertedBooking.id,
+        code: bookingCode,
+        vehicleId: vehicle.id,
+        vehicleTitle: vehicle.title,
+        vehicleImage: vehicle.imageUrl,
+        city: vehicle.city,
+        hostName: vehicle.hostName,
+        pickupZone: vehicle.pickupZone,
+        startDate,
+        endDate,
+        days: rawDays,
+        protectionPlan,
+        paymentMethod,
+        driverName: driverName.trim(),
+        driverEmail: driverEmail.trim(),
+        driverPhone: driverPhone.trim(),
+        driverLicense: driverLicense.trim(),
+        tripTotal: pricing.tripTotal,
+        refundableDeposit: pricing.refundableDeposit,
+        totalDueNow: pricing.totalDueNow,
+        status: 'Confirmada',
+        createdAt: new Date().toISOString(),
+      };
+
+      onConfirmBooking(record);
+      setConfirmedBooking(record);
+      setErrors({});
+    } catch (err) {
+      setSubmitError(
+        err instanceof Error ? err.message : 'Error al procesar la solicitud de pago.'
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -501,28 +612,145 @@ export default function VehicleBookingModal({
                 </div>
               </fieldset>
 
-              {/* Payment method */}
-              <div>
+              {/* Payment method (Dynamic from Admin + Assisted Gateway) */}
+              <div className="space-y-3">
                 <span className="block text-xs font-semibold text-[#0F1E36]">
                   Método de pago bajo custodia
                 </span>
-                <div className="mt-2 grid grid-cols-2 sm:grid-cols-4 gap-2">
-                  {PAYMENT_METHODS.map((method) => (
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  {(dbMethods.length > 0
+                    ? dbMethods.map((m) => m.name)
+                    : PAYMENT_METHODS
+                  ).map((methodName) => (
                     <button
-                      key={method}
+                      key={methodName}
                       type="button"
-                      aria-pressed={paymentMethod === method}
-                      onClick={() => setPaymentMethod(method)}
+                      aria-pressed={selectedMethodName === methodName}
+                      onClick={() => {
+                        setSelectedMethodName(methodName);
+                        if (PAYMENT_METHODS.includes(methodName as PaymentMethod)) {
+                          setPaymentMethod(methodName as PaymentMethod);
+                        }
+                      }}
                       className={`min-h-[40px] px-2.5 py-2 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap ${
-                        paymentMethod === method
+                        selectedMethodName === methodName
                           ? 'bg-[#0F1E36] text-white border-[#0F1E36]'
                           : 'bg-white text-[#64748B] border-[#CBD5E1] hover:text-[#0F1E36]'
                       }`}
                     >
-                      {method}
+                      {methodName}
                     </button>
                   ))}
                 </div>
+
+                {dbMethods.find((m) => m.name === selectedMethodName) && (
+                  <div className="rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] p-3.5 space-y-1 text-xs">
+                    <p className="font-semibold text-[#0F1E36]">
+                      Datos para transferir ({selectedMethodName}):
+                    </p>
+                    {dbMethods
+                      .find((m) => m.name === selectedMethodName)!
+                      .fields_json.map((f, idx) => (
+                        <p key={idx} className="text-[#64748B]">
+                          <span className="font-semibold text-[#0F1E36]">{f.label}:</span>{' '}
+                          {f.value}
+                        </p>
+                      ))}
+                  </div>
+                )}
+
+                <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                  <strong>Aviso importante:</strong> El pago no se valida inmediatamente.
+                  El equipo administrativo cuenta con una ventana máxima de{' '}
+                  <strong>6 horas hábiles</strong> para su validación.
+                </div>
+              </div>
+
+              {/* Payment discharge fields */}
+              <div className="space-y-3 pt-2 border-t border-[#E2E8F0]">
+                <h3 className="text-xs font-semibold text-[#0F1E36]">
+                  Descargo de pago y comprobante
+                </h3>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label
+                      htmlFor="pay-reference"
+                      className="block text-xs text-[#64748B]"
+                    >
+                      Número de referencia
+                    </label>
+                    <input
+                      id="pay-reference"
+                      type="text"
+                      value={paymentReference}
+                      onChange={(e) => setPaymentReference(e.target.value)}
+                      placeholder="Ej. 00482918"
+                      className="mt-1 w-full min-h-[42px] px-3 py-2 text-sm text-[#0F1E36] border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#2B4C7E]"
+                    />
+                    {errors.paymentReference && (
+                      <p role="alert" className="mt-1 text-xs text-red-700">
+                        {errors.paymentReference}
+                      </p>
+                    )}
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="pay-date"
+                      className="block text-xs text-[#64748B]"
+                    >
+                      Fecha del pago
+                    </label>
+                    <input
+                      id="pay-date"
+                      type="date"
+                      value={paymentDate}
+                      onChange={(e) => setPaymentDate(e.target.value)}
+                      className="mt-1 w-full min-h-[42px] px-3 py-2 text-sm text-[#0F1E36] border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#2B4C7E]"
+                    />
+                    {errors.paymentDate && (
+                      <p role="alert" className="mt-1 text-xs text-red-700">
+                        {errors.paymentDate}
+                      </p>
+                    )}
+                  </div>
+                </div>
+                <div>
+                  <label
+                    htmlFor="pay-receipt"
+                    className="block text-xs text-[#64748B]"
+                  >
+                    Comprobante de pago (imagen)
+                  </label>
+                  <input
+                    id="pay-receipt"
+                    type="file"
+                    accept="image/*"
+                    onChange={(e) => setReceiptFile(e.target.files?.[0] ?? null)}
+                    className="mt-1 block w-full text-xs text-[#0F1E36]"
+                  />
+                  {errors.receiptFile && (
+                    <p role="alert" className="mt-1 text-xs text-red-700">
+                      {errors.receiptFile}
+                    </p>
+                  )}
+                </div>
+                <label className="flex items-start gap-2 text-xs text-[#0F1E36] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={acceptedTerms}
+                    onChange={(e) => setAcceptedTerms(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 rounded border-[#CBD5E1]"
+                  />
+                  <span>
+                    Acepto los <strong>Términos y Condiciones</strong> de alquiler y
+                    entiendo que la reserva se confirmará tras la validación del pago.
+                  </span>
+                </label>
+                {errors.terms && (
+                  <p role="alert" className="text-xs text-red-700">
+                    {errors.terms}
+                  </p>
+                )}
               </div>
 
               {/* Driver verification details */}
@@ -660,11 +888,18 @@ export default function VehicleBookingModal({
                 </div>
               </div>
 
+              {submitError && (
+                <p role="alert" className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+                  {submitError}
+                </p>
+              )}
+
               <button
                 type="submit"
-                className="w-full min-h-[48px] px-5 py-3 rounded-xl bg-[#00B4D8] hover:bg-[#00A2C4] text-[#0F1E36] font-semibold text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F1E36]"
+                disabled={isSubmitting}
+                className="w-full min-h-[48px] px-5 py-3 rounded-xl bg-[#00B4D8] hover:bg-[#00A2C4] disabled:opacity-60 text-[#0F1E36] font-semibold text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F1E36]"
               >
-                Confirmar reserva
+                {isSubmitting ? 'Subiendo comprobante y enviando...' : 'Reportar pago y solicitar reserva'}
               </button>
             </form>
           </div>

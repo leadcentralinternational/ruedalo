@@ -21,7 +21,7 @@ import {
 export default function ExplorePageClient() {
   const searchParams = useSearchParams();
   const defaultDates = useMemo(() => getDefaultTripDates(), []);
-  const { allVehicles, favoriteIds, toggleFavorite, addBooking } =
+  const { allVehicles, isVehicleAvailable, favoriteIds, toggleFavorite, addBooking } =
     useRuedaloStore();
 
   const initialCity = searchParams.get('ciudad') ?? '';
@@ -49,8 +49,18 @@ export default function ExplorePageClient() {
         sortBy,
         favoritesOnly,
         favoriteIds,
-      }),
-    [allVehicles, query, selectedCategory, sortBy, favoritesOnly, favoriteIds]
+      }).filter((v) => isVehicleAvailable(v.id, startDate, endDate)),
+    [
+      allVehicles,
+      isVehicleAvailable,
+      startDate,
+      endDate,
+      query,
+      selectedCategory,
+      sortBy,
+      favoritesOnly,
+      favoriteIds,
+    ]
   );
 
   const tripDays = calculateTripDays(startDate, endDate);

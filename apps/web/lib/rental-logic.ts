@@ -36,6 +36,7 @@ export interface Vehicle {
   mileagePolicy: string;
   imageUrl: string;
   hostName: string;
+  hostId?: string;
   hostTrips: number;
   hostResponseMinutes: number;
   instantBook: boolean;
@@ -79,6 +80,7 @@ export interface BookingRecord {
   vehicleImage: string;
   city: string;
   hostName: string;
+  hostId?: string;
   pickupZone: string;
   startDate: string;
   endDate: string;
@@ -117,6 +119,7 @@ export interface HostListingFormInput {
   seats: string;
   airportDelivery: boolean;
   hostName: string;
+  hostId?: string;
   hostPhone: string;
   description: string;
 }
@@ -371,4 +374,30 @@ export function getDefaultTripDates(): { startDate: string; endDate: string } {
     startDate: toIso(start),
     endDate: toIso(end),
   };
+}
+
+/**
+ * Verifica disponibilidad de un vehículo considerando un margen de seguridad
+ * de `bufferDays` (por defecto 2 días) después de la fecha de devolución de cada reserva.
+ */
+export function isVehicleAvailableWithBuffer(
+  bookedRanges: { start: string; end: string }[],
+  requestedStart: string,
+  requestedEnd: string,
+  bufferDays = 2
+): boolean {
+  if (!requestedStart || !requestedEnd) return true;
+  const reqStartMs = new Date(`${requestedStart}T00:00:00Z`).getTime();
+  const reqEndMs = new Date(`${requestedEnd}T00:00:00Z`).getTime();
+  if (Number.isNaN(reqStartMs) || Number.isNaN(reqEndMs) || reqEndMs <= reqStartMs) {
+    return true;
+  }
+
+  const bufferMs = bufferDays * 86_400_000;
+  return !bookedRanges.some((range) => {
+    const bStart = new Date(range.start).getTime();
+    const bEndWithBuffer = new Date(range.end).getTime() + bufferMs;
+    if (Number.isNaN(bStart) || Number.isNaN(bEndWithBuffer)) return false;
+    return reqStartMs < bEndWithBuffer && reqEndMs > bStart;
+  });
 }
