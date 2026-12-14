@@ -82,7 +82,7 @@ export default function VehicleBookingModal({
     let active = true;
     const supabase = createBrowserSupabaseClient();
     supabase
-      .from('profiles')
+      .from('clients')
       .select('kyc_status')
       .eq('id', user.id)
       .maybeSingle()

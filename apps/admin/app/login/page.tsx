@@ -15,7 +15,7 @@ function AdminLoginContent() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(
     urlError === 'not_admin'
-      ? 'Acceso denegado: tu cuenta de Google no está registrada en admin_users.'
+      ? 'Acceso denegado: tu cuenta no está registrada en la tabla de administradores (users).'
       : urlError
         ? 'No se pudo completar el acceso administrativo.'
         : null
@@ -70,14 +70,14 @@ function AdminLoginContent() {
       }
 
       const { data: adminRow } = await supabase
-        .from('admin_users')
+        .from('users')
         .select('id, is_active')
         .eq('id', data.user.id)
         .maybeSingle();
 
       if (!adminRow || !adminRow.is_active) {
         await supabase.auth.signOut();
-        setError('Acceso denegado: esta cuenta no pertenece a admin_users.');
+        setError('Acceso denegado: esta cuenta no pertenece a administradores (users).');
         setLoading(false);
         return;
       }
@@ -114,7 +114,7 @@ function AdminLoginContent() {
         </h1>
         <p className="mt-1 text-xs text-[#64748B] leading-relaxed">
           Panel operativo exclusivo para administradores registrados en{' '}
-          <code className="font-mono text-[#0F1E36]">admin_users</code>.
+          <code className="font-mono text-[#0F1E36]">users</code>.
         </p>
 
         {canBootstrap && (

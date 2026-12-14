@@ -29,7 +29,7 @@ async function requireAuthenticatedAdmin() {
 
   const adminClient = createAdminServiceClient();
   const { data: adminUser } = await adminClient
-    .from('admin_users')
+    .from('users')
     .select('id, full_name, email, admin_role, is_active')
     .eq('id', authData.user.id)
     .maybeSingle();

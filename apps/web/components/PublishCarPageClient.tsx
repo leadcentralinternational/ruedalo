@@ -83,7 +83,7 @@ export default function PublishCarPageClient() {
     let active = true;
     const supabase = createBrowserSupabaseClient();
     supabase
-      .from('profiles')
+      .from('clients')
       .select('kyc_status, kyc_rejection_reason')
       .eq('id', user.id)
       .maybeSingle()

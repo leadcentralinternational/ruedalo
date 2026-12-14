@@ -27,7 +27,7 @@ export async function POST(request: Request) {
 
     const adminClient = createAdminServiceClient();
     const { data: adminRow } = await adminClient
-      .from('admin_users')
+      .from('users')
       .select('id, is_active')
       .eq('id', authData.user.id)
       .maybeSingle();
@@ -52,7 +52,7 @@ export async function POST(request: Request) {
 
     if (body.kind === 'identidad') {
       await adminClient
-        .from('profiles')
+        .from('clients')
         .update({
           kyc_status: approved ? 'approved' : 'rejected',
           kyc_rejection_reason: approved ? null : body.reviewerNote ?? 'Documentación rechazada.',
