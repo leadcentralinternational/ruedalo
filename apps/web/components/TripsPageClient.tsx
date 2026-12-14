@@ -7,11 +7,14 @@ import { Calendar, MapPin, Heart, ArrowRight } from 'lucide-react';
 import Navbar from '@/components/Navbar';
 import Footer from '@/components/Footer';
 import VehicleBookingModal from '@/components/VehicleBookingModal';
+import TripExecutionPanel from '@/components/TripExecutionPanel';
+import { useAuthStore } from '@/lib/use-auth-store';
 import { useRuedaloStore } from '@/lib/use-ruedalo-store';
 import { getDefaultTripDates, type Vehicle } from '@/lib/rental-logic';
 
 export default function TripsPageClient() {
   const defaultDates = useMemo(() => getDefaultTripDates(), []);
+  const { user } = useAuthStore();
   const {
     bookings,
     favoriteVehicles,
@@ -78,7 +81,10 @@ export default function TripsPageClient() {
 
           <div className="mt-8">
             {activeTab === 'reservas' ? (
-              bookings.length === 0 ? (
+              <div className="space-y-6">
+                {user?.id ? <TripExecutionPanel userId={user.id} /> : null}
+                {bookings.length === 0 ? (
+                  !user?.id ? (
                 <div className="rounded-2xl border border-[#E2E8F0] bg-[#F8FAFC] px-6 py-16 text-center">
                   <h2 className="font-display text-lg font-bold text-[#0F1E36]">
                     Todavía no tienes reservas registradas
@@ -95,7 +101,8 @@ export default function TripsPageClient() {
                     <ArrowRight className="w-4 h-4" aria-hidden="true" />
                   </Link>
                 </div>
-              ) : (
+                  ) : null
+                ) : (
                 <ul className="space-y-4">
                   {bookings.map((booking) => (
                     <li
@@ -187,7 +194,8 @@ export default function TripsPageClient() {
                     </li>
                   ))}
                 </ul>
-              )
+                )}
+              </div>
             ) : favoriteVehicles.length === 0 ? (
               <div className="rounded-2xl border border-[#E2E8F0] bg-[#F8FAFC] px-6 py-16 text-center">
                 <h2 className="font-display text-lg font-bold text-[#0F1E36]">

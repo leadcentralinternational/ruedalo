@@ -5,6 +5,7 @@ import {
   calculateTripDays,
   calculateTripPricing,
   filterAndSortVehicles,
+  isVehicleAvailableWithBuffer,
   validateBookingForm,
   validateHostListingForm,
 } from './rental-logic';
@@ -129,4 +130,20 @@ test('validateHostListingForm enforces complete host vehicle submission fields',
   assert.ok(errors.hostName);
   assert.ok(errors.hostPhone);
   assert.ok(errors.description);
+});
+
+test('isVehicleAvailableWithBuffer blocks +2 safety days after booking end', () => {
+  const bookedRanges = [{ start: '2026-12-01', end: '2026-12-01' }];
+  assert.equal(
+    isVehicleAvailableWithBuffer(bookedRanges, '2026-12-01', '2026-12-02', 2),
+    false
+  );
+  assert.equal(
+    isVehicleAvailableWithBuffer(bookedRanges, '2026-12-02', '2026-12-03', 2),
+    false
+  );
+  assert.equal(
+    isVehicleAvailableWithBuffer(bookedRanges, '2026-12-03', '2026-12-05', 2),
+    true
+  );
 });

@@ -95,6 +95,62 @@ export async function uploadPrivateKyvDocument(params: {
 }
 
 /**
+ * Sube el comprobante de pago directamente al bucket privado payment-receipts.
+ */
+export async function uploadPaymentReceipt(params: {
+  userId: string;
+  bookingCode: string;
+  file: File;
+}): Promise<{ storagePath: string }> {
+  const supabase = createBrowserSupabaseClient();
+  const safeName = params.file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
+  const storagePath = `${params.userId}/${params.bookingCode}-${Date.now()}-${safeName}`;
+
+  const { error } = await supabase.storage
+    .from(SUPABASE_PRIVATE_BUCKETS.PAYMENT_RECEIPTS)
+    .upload(storagePath, params.file, {
+      cacheControl: '3600',
+      upsert: false,
+      contentType: params.file.type || 'image/jpeg',
+    });
+
+  if (error) {
+    throw new Error(`Error subiendo comprobante: ${error.message}`);
+  }
+
+  return { storagePath };
+}
+
+/**
+ * Sube una foto capturada con la cámara web para Check-in / Check-out
+ * al bucket privado trip-inspections bajo /{userId}/...
+ */
+export async function uploadInspectionCameraPhoto(params: {
+  userId: string;
+  bookingId: string;
+  kind: 'check_in' | 'check_out';
+  angle: string;
+  blob: Blob;
+}): Promise<{ storagePath: string }> {
+  const supabase = createBrowserSupabaseClient();
+  const storagePath = `${params.userId}/${params.bookingId}/${params.kind}-${params.angle}-${Date.now()}.jpg`;
+
+  const { error } = await supabase.storage
+    .from(SUPABASE_PRIVATE_BUCKETS.TRIP_INSPECTIONS)
+    .upload(storagePath, params.blob, {
+      cacheControl: '3600',
+      upsert: false,
+      contentType: 'image/jpeg',
+    });
+
+  if (error) {
+    throw new Error(`Error subiendo foto de inspección: ${error.message}`);
+  }
+
+  return { storagePath };
+}
+
+/**
  * Solicita una Presigned PUT URL y sube la foto del vehículo directamente a Cloudflare R2.
  */
 export async function uploadVehiclePhotoToR2(params: {

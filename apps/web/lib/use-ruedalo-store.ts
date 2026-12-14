@@ -3,7 +3,12 @@
 import { useMemo, useSyncExternalStore, useCallback, useEffect, useState } from 'react';
 import { createBrowserSupabaseClient } from '@ruedalo/db';
 import { CATEGORY_FALLBACK_IMAGE } from '@/lib/catalog';
-import type { BookingRecord, Vehicle, VehicleCategory } from '@/lib/rental-logic';
+import {
+  isVehicleAvailableWithBuffer,
+  type BookingRecord,
+  type Vehicle,
+  type VehicleCategory,
+} from '@/lib/rental-logic';
 
 export const STORAGE_KEYS = {
   favorites: 'ruedalo_favorites_v1',
@@ -97,19 +102,43 @@ export function useRuedaloStore() {
     STORAGE_KEYS.customVehicles
   );
   const [dbVehicles, setDbVehicles] = useState<Vehicle[]>([]);
+  const [bookedRangesByVehicle, setBookedRangesByVehicle] = useState<
+    Record<string, { start: string; end: string }[]>
+  >({});
 
   useEffect(() => {
     let active = true;
     try {
       const supabase = createBrowserSupabaseClient();
       const loadVehicles = async () => {
-        const { data } = await supabase
-          .from('vehicles')
-          .select('id, host_id, make, model, year, body_type, city, airport_delivery_available, daily_rate_usd, security_deposit_usd, seats, transmission, fuel_type, zone, vehicle_photos(public_url, is_cover)')
-          .eq('status', 'approved')
-          .order('created_at', { ascending: false });
+        const [{ data }, { data: activeBookings }] = await Promise.all([
+          supabase
+            .from('vehicles')
+            .select('id, host_id, make, model, year, body_type, city, airport_delivery_available, daily_rate_usd, security_deposit_usd, seats, transmission, fuel_type, zone, vehicle_photos(public_url, is_cover)')
+            .eq('status', 'approved')
+            .order('created_at', { ascending: false }),
+          supabase
+            .from('bookings')
+            .select('vehicle_id, trip_range')
+            .in('status', ['pending_payment', 'payment_under_review', 'confirmed', 'in_progress']),
+        ]);
 
-        if (!active || !data) return;
+        if (!active) return;
+
+        if (activeBookings) {
+          const grouped: Record<string, { start: string; end: string }[]> = {};
+          for (const b of activeBookings as { vehicle_id: string; trip_range: string }[]) {
+            const match = String(b.trip_range).match(/^[\[(]([^,]+),([^)\]]+)[\])]$/);
+            if (!match) continue;
+            const start = match[1].replace(/"/g, '').trim();
+            const end = match[2].replace(/"/g, '').trim();
+            if (!grouped[b.vehicle_id]) grouped[b.vehicle_id] = [];
+            grouped[b.vehicle_id].push({ start, end });
+          }
+          setBookedRangesByVehicle(grouped);
+        }
+
+        if (!data) return;
 
         const mapped: Vehicle[] = data.map((v: Record<string, unknown>) => {
           const body = String(v.body_type ?? 'sedan');
@@ -139,6 +168,7 @@ export function useRuedaloStore() {
             mileagePolicy: '300 km/día incluidos',
             imageUrl,
             hostName: 'Anfitrión verificado',
+            hostId: String(v.host_id ?? ''),
             hostTrips: 0,
             hostResponseMinutes: 15,
             instantBook: false,
@@ -157,6 +187,17 @@ export function useRuedaloStore() {
       active = false;
     };
   }, []);
+
+  const isVehicleAvailable = useCallback(
+    (vehicleId: string, startDate: string, endDate: string) =>
+      isVehicleAvailableWithBuffer(
+        bookedRangesByVehicle[vehicleId] ?? [],
+        startDate,
+        endDate,
+        2
+      ),
+    [bookedRangesByVehicle]
+  );
 
   const allVehicles = useMemo(
     () => dbVehicles,
@@ -211,6 +252,7 @@ export function useRuedaloStore() {
 
   return {
     allVehicles,
+    isVehicleAvailable,
     customVehicles,
     favoriteIds,
     favoriteVehicles,
