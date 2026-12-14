@@ -12,8 +12,8 @@ PROJECT_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
 EXPECTED_REPOSITORY="leadcentralinternational/ruedalo"
 
 # Identidad oficial requerida por Vercel
-GIT_NAME="retia-online"
-GIT_EMAIL="info@retia.online"
+GIT_NAME="Lead Central International"
+GIT_EMAIL="info@leadcentralinternational.com"
 
 export GIT_AUTHOR_NAME="$GIT_NAME"
 export GIT_AUTHOR_EMAIL="$GIT_EMAIL"

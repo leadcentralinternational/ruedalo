@@ -1,0 +1,338 @@
+'use client';
+
+import { useMemo, useState } from 'react';
+import {
+  CheckCircle2,
+  FileText,
+  ShieldCheck,
+  XCircle,
+  Car,
+  UserCheck,
+} from 'lucide-react';
+import type { AdminDecisionStatus, KycReviewItem } from '@/lib/admin-logic';
+import { DecisionStatusLabel } from './AdminStatusText';
+
+interface AdminVerificationsSectionProps {
+  verifications: KycReviewItem[];
+  selectedItemId: string | null;
+  onSelectItemId: (id: string | null) => void;
+  onReviewDecision: (
+    itemId: string,
+    decision: Extract<AdminDecisionStatus, 'verificado' | 'rechazado'>,
+    reviewerNote: string
+  ) => void;
+}
+
+export default function AdminVerificationsSection({
+  verifications,
+  selectedItemId,
+  onSelectItemId,
+  onReviewDecision,
+}: AdminVerificationsSectionProps) {
+  const [kindFilter, setKindFilter] = useState<'todos' | 'identidad' | 'vehiculo'>(
+    'todos'
+  );
+  const [statusFilter, setStatusFilter] = useState<
+    'pendientes' | 'todos' | 'verificado' | 'rechazado'
+  >('todos');
+  const [noteDraft, setNoteDraft] = useState('');
+  const [noteError, setNoteError] = useState<string | null>(null);
+
+  const filteredItems = useMemo(() => {
+    return verifications.filter((item) => {
+      if (kindFilter !== 'todos' && item.kind !== kindFilter) return false;
+      if (statusFilter === 'pendientes') {
+        return item.status === 'en_revision' || item.status === 'pendiente';
+      }
+      if (statusFilter !== 'todos' && item.status !== statusFilter) {
+        return false;
+      }
+      return true;
+    });
+  }, [verifications, kindFilter, statusFilter]);
+
+  const activeItem =
+    verifications.find((v) => v.id === selectedItemId) ??
+    filteredItems[0] ??
+    null;
+
+  const handleSelectItem = (item: KycReviewItem) => {
+    onSelectItemId(item.id);
+    setNoteDraft(item.reviewerNote ?? '');
+    setNoteError(null);
+  };
+
+  const handleApprove = () => {
+    if (!activeItem) return;
+    onReviewDecision(
+      activeItem.id,
+      'verificado',
+      noteDraft.trim() || 'Documentación validada y aprobada por operaciones.'
+    );
+    setNoteError(null);
+  };
+
+  const handleReject = () => {
+    if (!activeItem) return;
+    if (noteDraft.trim().length < 8) {
+      setNoteError(
+        'Indica el motivo del rechazo o corrección solicitada (mínimo 8 caracteres).'
+      );
+      return;
+    }
+    onReviewDecision(activeItem.id, 'rechazado', noteDraft.trim());
+    setNoteError(null);
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Header */}
+      <div>
+        <h1 className="font-display text-2xl sm:text-[28px] font-bold tracking-tight text-[#0F1E36] text-balance">
+          Verificaciones KYC y flota
+        </h1>
+        <p className="mt-1 text-sm text-[#64748B]">
+          Revisa cédulas, licencias de conducir, certificados médicos, títulos INTT y fotos de inspección antes de activar cuentas o vehículos.
+        </p>
+      </div>
+
+      {/* Filter strip */}
+      <div className="bg-white border border-[#E2E8F0] rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex items-center gap-1 p-1 bg-[#F1F5F9] rounded-lg self-start overflow-x-auto">
+          {(
+            [
+              { id: 'todos', label: 'Todos los tipos' },
+              { id: 'identidad', label: 'Identidad y licencias' },
+              { id: 'vehiculo', label: 'Vehículos INTT' },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setKindFilter(tab.id)}
+              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                kindFilter === tab.id
+                  ? 'bg-white text-[#0F1E36] shadow-xs font-semibold'
+                  : 'text-[#64748B] hover:text-[#0F1E36]'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex items-center gap-1 p-1 bg-[#F1F5F9] rounded-lg self-start sm:self-auto overflow-x-auto">
+          {(
+            [
+              { id: 'todos', label: 'Todos' },
+              { id: 'pendientes', label: 'Pendientes' },
+              { id: 'verificado', label: 'Aprobados' },
+              { id: 'rechazado', label: 'Rechazados' },
+            ] as const
+          ).map((st) => (
+            <button
+              key={st.id}
+              type="button"
+              onClick={() => setStatusFilter(st.id)}
+              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                statusFilter === st.id
+                  ? 'bg-white text-[#0F1E36] shadow-xs font-semibold'
+                  : 'text-[#64748B] hover:text-[#0F1E36]'
+              }`}
+            >
+              {st.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Master-Detail workspace */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Queue list */}
+        <div className="lg:col-span-5 bg-white border border-[#E2E8F0] rounded-xl overflow-hidden">
+          <div className="px-5 py-3.5 border-b border-[#E2E8F0] bg-[#F8FAFC] flex items-center justify-between text-xs font-semibold text-[#64748B]">
+            <span>Expedientes ({filteredItems.length})</span>
+            <span>Estado</span>
+          </div>
+
+          {filteredItems.length === 0 ? (
+            <div className="p-8 text-center">
+              <p className="text-sm font-medium text-[#0F1E36]">
+                Sin expedientes en esta vista
+              </p>
+              <p className="mt-1 text-xs text-[#64748B]">
+                Cambia el filtro superior para revisar otros estados o categorías.
+              </p>
+            </div>
+          ) : (
+            <ul className="divide-y divide-[#E2E8F0]">
+              {filteredItems.map((item) => {
+                const isSelected = activeItem?.id === item.id;
+                return (
+                  <li key={item.id}>
+                    <button
+                      type="button"
+                      onClick={() => handleSelectItem(item)}
+                      className={`w-full px-5 py-4 text-left transition-colors flex items-start justify-between gap-3 ${
+                        isSelected ? 'bg-[#F1F5F9]' : 'hover:bg-[#F8FAFC]'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 text-xs text-[#64748B]">
+                          {item.kind === 'identidad' ? (
+                            <UserCheck
+                              className="w-3.5 h-3.5 text-[#2B4C7E] shrink-0"
+                              aria-hidden="true"
+                            />
+                          ) : (
+                            <Car
+                              className="w-3.5 h-3.5 text-[#0086A8] shrink-0"
+                              aria-hidden="true"
+                            />
+                          )}
+                          <span className="truncate">
+                            {item.roleLabel} · {item.city}
+                          </span>
+                        </div>
+                        <p className="mt-1 text-sm font-semibold text-[#0F1E36] truncate">
+                          {item.applicantName}
+                        </p>
+                        <p className="text-xs text-[#64748B] truncate">
+                          {item.subjectTitle}
+                        </p>
+                      </div>
+                      <div className="shrink-0 pt-0.5">
+                        <DecisionStatusLabel status={item.status} />
+                      </div>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+
+        {/* Inspection panel */}
+        <div className="lg:col-span-7 bg-white border border-[#E2E8F0] rounded-xl p-6">
+          {!activeItem ? (
+            <div className="py-16 text-center">
+              <ShieldCheck
+                className="w-8 h-8 text-[#CBD5E1] mx-auto"
+                aria-hidden="true"
+              />
+              <p className="mt-3 text-sm font-semibold text-[#0F1E36]">
+                Selecciona un expediente para inspeccionar
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-6">
+              <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 pb-5 border-b border-[#E2E8F0]">
+                <div>
+                  <div className="flex items-center gap-2 text-xs text-[#64748B]">
+                    <span>
+                      {activeItem.kind === 'identidad'
+                        ? 'Verificación de identidad'
+                        : 'Verificación vehicular'}
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-mono text-[#2B4C7E] font-medium">
+                      {activeItem.documentCode}
+                    </span>
+                  </div>
+                  <h2 className="mt-1 font-display text-xl font-bold text-[#0F1E36]">
+                    {activeItem.applicantName}
+                  </h2>
+                  <p className="text-xs text-[#64748B] mt-0.5">
+                    {activeItem.applicantEmail} · {activeItem.city} · Vigencia
+                    hasta {activeItem.expiryDate}
+                  </p>
+                </div>
+                <DecisionStatusLabel status={activeItem.status} />
+              </div>
+
+              {/* Document checklist */}
+              <div className="space-y-3">
+                <h3 className="text-xs font-semibold text-[#64748B]">
+                  Recaudos y archivos adjuntos
+                </h3>
+                <ul className="divide-y divide-[#E2E8F0] border border-[#E2E8F0] rounded-xl">
+                  {activeItem.checklist.map((doc) => (
+                    <li
+                      key={doc.label}
+                      className="px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                    >
+                      <div>
+                        <p className="text-sm font-semibold text-[#0F1E36]">
+                          {doc.label}
+                        </p>
+                        <p className="text-xs text-[#64748B] mt-0.5">
+                          {doc.value}
+                        </p>
+                      </div>
+                      <span className="inline-flex items-center gap-1.5 text-xs font-mono text-[#2B4C7E] shrink-0">
+                        <FileText className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>{doc.fileName}</span>
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+
+              {/* Reviewer note + decision controls */}
+              <div className="pt-2 space-y-3">
+                <label
+                  htmlFor="kyc-reviewer-note"
+                  className="block text-xs font-semibold text-[#0F1E36]"
+                >
+                  Nota de auditoría / observación para el usuario
+                </label>
+                <textarea
+                  id="kyc-reviewer-note"
+                  rows={3}
+                  value={noteDraft}
+                  onChange={(e) => {
+                    setNoteDraft(e.target.value);
+                    if (noteError) setNoteError(null);
+                  }}
+                  placeholder="Agrega observaciones internas o indica qué documento requiere nueva foto..."
+                  className="w-full rounded-lg border border-[#CBD5E1] px-3 py-2 text-sm text-[#0F1E36] focus:outline-none focus:border-[#00B4D8]"
+                />
+                {noteError && (
+                  <p className="text-xs text-[#B91C1C]">{noteError}</p>
+                )}
+
+                {activeItem.reviewerNote && (
+                  <p className="text-xs text-[#64748B]">
+                    Última nota guardada:{' '}
+                    <span className="text-[#0F1E36] font-medium">
+                      {activeItem.reviewerNote}
+                    </span>
+                  </p>
+                )}
+
+                <div className="flex flex-wrap items-center gap-2.5 pt-2">
+                  <button
+                    type="button"
+                    onClick={handleApprove}
+                    className="min-h-[40px] px-4 py-2 rounded-lg bg-[#0F1E36] hover:bg-[#2B4C7E] text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
+                  >
+                    <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+                    <span>Aprobar verificación</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleReject}
+                    className="min-h-[40px] px-4 py-2 rounded-lg border border-[#CBD5E1] bg-white hover:bg-[#FEF2F2] text-[#B91C1C] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
+                  >
+                    <XCircle className="w-4 h-4" aria-hidden="true" />
+                    <span>Solicitar corrección</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
