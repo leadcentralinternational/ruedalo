@@ -10,8 +10,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
 
-GIT_NAME="retia-online"
-GIT_EMAIL="info@retia.online"
+GIT_NAME="Lead Central International"
+GIT_EMAIL="info@leadcentralinternational.com"
 
 COMMIT_MSG=""
 DRY_RUN=0

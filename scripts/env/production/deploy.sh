@@ -19,8 +19,8 @@ BLUE='\033[0;34m'
 BOLD='\033[1m'
 NC='\033[0m'
 
-GIT_NAME="retia-online"
-GIT_EMAIL="info@retia.online"
+GIT_NAME="Lead Central International"
+GIT_EMAIL="info@leadcentralinternational.com"
 
 export GIT_AUTHOR_NAME="$GIT_NAME"
 export GIT_AUTHOR_EMAIL="$GIT_EMAIL"

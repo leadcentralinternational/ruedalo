@@ -1,6 +1,7 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
+import { LogOut } from 'lucide-react';
 import { createBrowserSupabaseClient } from '@ruedalo/db';
 
 export default function AdminLogoutButton() {
@@ -21,18 +22,11 @@ export default function AdminLogoutButton() {
     <button
       type="button"
       onClick={handleLogout}
-      style={{
-        fontSize: '0.8rem',
-        color: '#fda4af',
-        background: 'rgba(251,113,133,0.12)',
-        border: '1px solid rgba(251,113,133,0.35)',
-        borderRadius: '8px',
-        padding: '0.35rem 0.8rem',
-        cursor: 'pointer',
-        fontWeight: 600,
-      }}
+      className="min-h-[38px] px-3 py-2 rounded-lg border border-[#E2E8F0] bg-white hover:bg-[#F8FAFC] text-xs font-medium text-[#0F1E36] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+      title="Cerrar sesión administrativa"
     >
-      Cerrar sesión
+      <LogOut className="w-3.5 h-3.5 text-[#64748B]" aria-hidden="true" />
+      <span className="hidden sm:inline">Salir</span>
     </button>
   );
 }
