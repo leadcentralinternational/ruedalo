@@ -40,14 +40,14 @@ export async function POST(request: Request) {
 
     const adminClient = createAdminServiceClient();
     const { data: adminRow } = await adminClient
-      .from('admin_users')
+      .from('users')
       .select('id, is_active')
       .eq('id', authData.user.id)
       .maybeSingle();
 
     if (!adminRow || !adminRow.is_active) {
       return NextResponse.json(
-        { ok: false, error: 'Acceso restringido a admin_users' },
+        { ok: false, error: 'Acceso restringido a administradores (users)' },
         { status: 403 }
       );
     }

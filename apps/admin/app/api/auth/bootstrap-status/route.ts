@@ -7,7 +7,7 @@ export async function GET() {
   try {
     const adminClient = createAdminServiceClient();
     const { count, error } = await adminClient
-      .from('admin_users')
+      .from('users')
       .select('id', { count: 'exact', head: true });
 
     if (error) {

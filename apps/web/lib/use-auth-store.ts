@@ -122,7 +122,7 @@ export function useAuthStore() {
     VehicleVerificationRecord[]
   >(AUTH_STORAGE_KEYS.vehicleVerifications, EMPTY_ARRAY, emptyList);
 
-  // Sincronizar sesión real de Supabase Auth -> UserAccount + profiles
+  // Sincronizar sesión real de Supabase Auth -> UserAccount + public.clients
   useEffect(() => {
     let active = true;
     let subscription: { unsubscribe: () => void } | null = null;
@@ -136,19 +136,45 @@ export function useAuthStore() {
         const authUser = data.user;
         if (!authUser) return;
 
-        const { data: profile } = await supabase
-          .from('profiles')
+        let { data: clientRow } = await supabase
+          .from('clients')
           .select('full_name, phone_whatsapp, city, user_mode, attribution_first_touch')
           .eq('id', authUser.id)
           .maybeSingle();
+
+        if (!clientRow) {
+          const derivedName =
+            (authUser.user_metadata?.full_name as string | undefined) ||
+            (authUser.user_metadata?.name as string | undefined) ||
+            authUser.email?.split('@')[0] ||
+            'Usuario RUEDALO';
+
+          const { data: inserted } = await supabase
+            .from('clients')
+            .upsert(
+              {
+                id: authUser.id,
+                full_name: derivedName,
+                avatar_url: (authUser.user_metadata?.avatar_url as string | undefined) ?? null,
+                phone_whatsapp:
+                  (authUser.user_metadata?.phone_whatsapp as string | undefined) ?? null,
+                user_mode:
+                  (authUser.user_metadata?.user_mode as string | undefined) ?? 'ambos',
+              },
+              { onConflict: 'id' }
+            )
+            .select('full_name, phone_whatsapp, city, user_mode, attribution_first_touch')
+            .maybeSingle();
+          clientRow = inserted;
+        }
 
         if (!active) return;
 
         // Guardar UTM first-touch si existe localmente y aún no está en DB
         const localUtm = readFirstTouchUtm();
-        if (localUtm && !profile?.attribution_first_touch) {
+        if (localUtm && !clientRow?.attribution_first_touch) {
           void supabase
-            .from('profiles')
+            .from('clients')
             .update({ attribution_first_touch: localUtm })
             .eq('id', authUser.id);
         }
@@ -160,18 +186,18 @@ export function useAuthStore() {
         setUser({
           id: authUser.id,
           fullName:
-            profile?.full_name ||
+            clientRow?.full_name ||
             (authUser.user_metadata?.full_name as string | undefined) ||
             (authUser.user_metadata?.name as string | undefined) ||
             authUser.email?.split('@')[0] ||
             'Usuario RUEDALO',
           email: authUser.email ?? '',
           phone:
-            profile?.phone_whatsapp ||
+            clientRow?.phone_whatsapp ||
             (authUser.user_metadata?.phone_whatsapp as string | undefined) ||
             '',
-          city: profile?.city || 'Caracas',
-          role: (profile?.user_mode as UserRole | undefined) || 'ambos',
+          city: clientRow?.city || 'Caracas',
+          role: (clientRow?.user_mode as UserRole | undefined) || 'ambos',
           provider,
           createdAt: authUser.created_at,
         });
@@ -253,7 +279,7 @@ export function useAuthStore() {
         const { data } = await supabase.auth.getUser();
         if (data.user) {
           await supabase
-            .from('profiles')
+            .from('clients')
             .update({
               ...(patch.fullName !== undefined ? { full_name: patch.fullName } : {}),
               ...(patch.phone !== undefined ? { phone_whatsapp: patch.phone } : {}),

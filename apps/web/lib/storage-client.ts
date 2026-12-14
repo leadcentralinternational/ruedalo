@@ -47,9 +47,105 @@ export async function uploadPrivateKycDocument(params: {
   }
 
   await supabase
-    .from('profiles')
+    .from('clients')
     .update({ kyc_status: 'pending_review', updated_at: new Date().toISOString() })
     .eq('id', params.userId);
+
+  return { storagePath };
+}
+
+/**
+ * Sube un documento sensible KYV (título de propiedad, RCV/póliza) directamente
+ * al bucket privado kyv-documents bajo /{userId}/{vehicleId}/...
+ */
+export async function uploadPrivateKyvDocument(params: {
+  userId: string;
+  vehicleId: string;
+  docType: 'ownership_title' | 'rcv_policy';
+  file: File;
+}): Promise<{ storagePath: string }> {
+  const supabase = createBrowserSupabaseClient();
+  const safeName = params.file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
+  const storagePath = `${params.userId}/${params.vehicleId}/${params.docType}-${Date.now()}-${safeName}`;
+
+  const { error: uploadError } = await supabase.storage
+    .from(SUPABASE_PRIVATE_BUCKETS.KYV)
+    .upload(storagePath, params.file, {
+      cacheControl: '3600',
+      upsert: false,
+      contentType: params.file.type || 'application/octet-stream',
+    });
+
+  if (uploadError) {
+    throw new Error(`Error subiendo documento KYV: ${uploadError.message}`);
+  }
+
+  const { error: insertError } = await supabase.from('vehicle_documents').insert({
+    vehicle_id: params.vehicleId,
+    doc_type: params.docType,
+    storage_path: storagePath,
+    status: 'pending_review',
+  });
+
+  if (insertError) {
+    throw new Error(`Error registrando documento KYV: ${insertError.message}`);
+  }
+
+  return { storagePath };
+}
+
+/**
+ * Sube el comprobante de pago directamente al bucket privado payment-receipts.
+ */
+export async function uploadPaymentReceipt(params: {
+  userId: string;
+  bookingCode: string;
+  file: File;
+}): Promise<{ storagePath: string }> {
+  const supabase = createBrowserSupabaseClient();
+  const safeName = params.file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
+  const storagePath = `${params.userId}/${params.bookingCode}-${Date.now()}-${safeName}`;
+
+  const { error } = await supabase.storage
+    .from(SUPABASE_PRIVATE_BUCKETS.PAYMENT_RECEIPTS)
+    .upload(storagePath, params.file, {
+      cacheControl: '3600',
+      upsert: false,
+      contentType: params.file.type || 'image/jpeg',
+    });
+
+  if (error) {
+    throw new Error(`Error subiendo comprobante: ${error.message}`);
+  }
+
+  return { storagePath };
+}
+
+/**
+ * Sube una foto capturada con la cámara web para Check-in / Check-out
+ * al bucket privado trip-inspections bajo /{userId}/...
+ */
+export async function uploadInspectionCameraPhoto(params: {
+  userId: string;
+  bookingId: string;
+  kind: 'check_in' | 'check_out';
+  angle: string;
+  blob: Blob;
+}): Promise<{ storagePath: string }> {
+  const supabase = createBrowserSupabaseClient();
+  const storagePath = `${params.userId}/${params.bookingId}/${params.kind}-${params.angle}-${Date.now()}.jpg`;
+
+  const { error } = await supabase.storage
+    .from(SUPABASE_PRIVATE_BUCKETS.TRIP_INSPECTIONS)
+    .upload(storagePath, params.blob, {
+      cacheControl: '3600',
+      upsert: false,
+      contentType: 'image/jpeg',
+    });
+
+  if (error) {
+    throw new Error(`Error subiendo foto de inspección: ${error.message}`);
+  }
 
   return { storagePath };
 }

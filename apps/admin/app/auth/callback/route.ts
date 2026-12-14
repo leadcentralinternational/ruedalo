@@ -33,18 +33,18 @@ export async function GET(request: Request) {
 
   const adminClient = createAdminServiceClient();
   const { count } = await adminClient
-    .from('admin_users')
+    .from('users')
     .select('id', { count: 'exact', head: true });
 
   if ((count ?? 0) === 0) {
-    // Bootstrap del primer Superadmin cuando no existe ninguno en la DB
+    // Bootstrap del primer Superadmin cuando no existe ninguno en public.users
     const fullName =
       (data.user.user_metadata?.full_name as string | undefined) ||
       (data.user.user_metadata?.name as string | undefined) ||
       data.user.email?.split('@')[0] ||
       'Superadmin';
 
-    const { error: insertErr } = await adminClient.from('admin_users').insert({
+    const { error: insertErr } = await adminClient.from('users').insert({
       id: data.user.id,
       email: (data.user.email ?? '').toLowerCase(),
       full_name: fullName,
@@ -60,9 +60,9 @@ export async function GET(request: Request) {
     return NextResponse.redirect(`${origin}/`);
   }
 
-  // Si ya existen administradores, solo permitir acceso a cuentas activas en admin_users
+  // Si ya existen administradores, solo permitir acceso a cuentas activas en public.users
   const { data: existingAdmin } = await adminClient
-    .from('admin_users')
+    .from('users')
     .select('id, is_active')
     .eq('id', data.user.id)
     .maybeSingle();

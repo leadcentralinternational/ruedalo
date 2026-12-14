@@ -1,8 +1,9 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { createBrowserSupabaseClient } from '@ruedalo/db';
 import {
   LogOut,
   ShieldCheck,
@@ -10,6 +11,8 @@ import {
   User,
   ArrowRight,
   CheckCircle2,
+  Clock,
+  FileText,
 } from 'lucide-react';
 import Navbar from '@/components/Navbar';
 import Footer from '@/components/Footer';
@@ -25,7 +28,26 @@ import {
   type UserRole,
 } from '@/lib/auth-verification';
 
-type ProfileTab = 'identidad' | 'carros' | 'datos';
+type ProfileTab = 'identidad' | 'publicaciones' | 'carros' | 'datos';
+
+interface DbKycDoc {
+  id: string;
+  doc_type: string;
+  storage_path: string;
+  status: string;
+  created_at: string;
+}
+
+interface DbMyVehicle {
+  id: string;
+  make: string;
+  model: string;
+  year: number;
+  plate: string;
+  city: string;
+  daily_rate_usd: number;
+  status: string;
+}
 
 export default function ProfilePageClient() {
   const router = useRouter();
@@ -55,6 +77,50 @@ export default function ProfilePageClient() {
   const [editDocNumber, setEditDocNumber] = useState('');
   const [profileError, setProfileError] = useState<string | null>(null);
   const [savedNotice, setSavedNotice] = useState(false);
+
+  const [dbKycStatus, setDbKycStatus] = useState<string>('not_submitted');
+  const [dbKycReason, setDbKycReason] = useState<string | null>(null);
+  const [dbKycDocs, setDbKycDocs] = useState<DbKycDoc[]>([]);
+  const [myVehicles, setMyVehicles] = useState<DbMyVehicle[]>([]);
+
+  useEffect(() => {
+    if (!user?.id) return;
+    let active = true;
+    const supabase = createBrowserSupabaseClient();
+
+    const loadDbProfileData = async () => {
+      const [profRes, docsRes, vehRes] = await Promise.all([
+        supabase
+          .from('clients')
+          .select('kyc_status, kyc_rejection_reason')
+          .eq('id', user.id)
+          .maybeSingle(),
+        supabase
+          .from('kyc_documents')
+          .select('id, doc_type, storage_path, status, created_at')
+          .eq('user_id', user.id)
+          .order('created_at', { ascending: false }),
+        supabase
+          .from('vehicles')
+          .select('id, make, model, year, plate, city, daily_rate_usd, status')
+          .eq('host_id', user.id)
+          .order('created_at', { ascending: false }),
+      ]);
+
+      if (!active) return;
+      if (profRes.data) {
+        setDbKycStatus(profRes.data.kyc_status ?? 'not_submitted');
+        setDbKycReason(profRes.data.kyc_rejection_reason ?? null);
+      }
+      if (docsRes.data) setDbKycDocs(docsRes.data as DbKycDoc[]);
+      if (vehRes.data) setMyVehicles(vehRes.data as DbMyVehicle[]);
+    };
+
+    void loadDbProfileData();
+    return () => {
+      active = false;
+    };
+  }, [user?.id]);
 
   const identityProgress = computeIdentityProgress(identity);
 
@@ -181,6 +247,48 @@ export default function ProfilePageClient() {
             </button>
           </div>
 
+          {/* Live DB Validation Status Banner */}
+          {dbKycStatus === 'approved' && (
+            <div className="mt-6 rounded-xl border border-[#00B4D8]/40 bg-[#F0FDFA] p-4 flex items-start gap-3">
+              <CheckCircle2 className="w-5 h-5 text-[#0086A8] shrink-0 mt-0.5" aria-hidden="true" />
+              <div>
+                <p className="text-sm font-bold text-[#0F1E36]">
+                  ¡Felicidades! Tu validación ha sido creada y aprobada con éxito.
+                </p>
+                <p className="text-xs text-[#64748B] mt-0.5">
+                  Ya puedes alquilar vehículos y publicar tus propios carros en RUEDALO.
+                </p>
+              </div>
+            </div>
+          )}
+
+          {dbKycStatus === 'pending_review' && (
+            <div className="mt-6 rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] p-4 space-y-2">
+              <div className="flex items-center gap-2 text-sm font-semibold text-[#2B4C7E]">
+                <Clock className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>Archivos en espera de validación por un administrador</span>
+              </div>
+              {dbKycDocs.length > 0 && (
+                <ul className="space-y-1 text-xs text-[#64748B]">
+                  {dbKycDocs.map((doc) => (
+                    <li key={doc.id} className="flex items-center gap-2">
+                      <FileText className="w-3.5 h-3.5 text-[#2B4C7E]" aria-hidden="true" />
+                      <span className="font-mono text-[#0F1E36]">{doc.doc_type}</span>
+                      <span>· {doc.storage_path.split('/').pop()}</span>
+                      <span>({doc.status})</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+
+          {dbKycStatus === 'rejected' && (
+            <div className="mt-6 rounded-xl border border-red-200 bg-red-50 p-4 text-xs text-red-700">
+              <strong>Validación observada:</strong> {dbKycReason ?? 'Por favor vuelve a subir tus documentos.'}
+            </div>
+          )}
+
           {/* Profile section tabs */}
           <div
             role="tablist"
@@ -203,6 +311,21 @@ export default function ProfilePageClient() {
                 Validación de identidad ({identityProgress.completed}/
                 {identityProgress.total})
               </span>
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'publicaciones'}
+              onClick={() => setActiveTab('publicaciones')}
+              className={`min-h-[42px] px-4 py-2 rounded-lg text-sm font-medium inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 tabular-nums ${
+                activeTab === 'publicaciones'
+                  ? 'bg-[#0F1E36] text-white'
+                  : 'bg-[#F8FAFC] text-[#64748B] hover:text-[#0F1E36]'
+              }`}
+            >
+              <Car className="w-4 h-4" aria-hidden="true" />
+              <span>Mis publicaciones ({myVehicles.length})</span>
             </button>
 
             <button
@@ -246,6 +369,67 @@ export default function ProfilePageClient() {
                 onSubmitLicense={submitDriverLicense}
                 onSubmitMedicalSelfie={submitMedicalSelfie}
               />
+            )}
+
+            {activeTab === 'publicaciones' && (
+              <div className="space-y-4">
+                <div className="flex items-center justify-between gap-4">
+                  <div>
+                    <h2 className="font-display text-lg font-bold text-[#0F1E36]">
+                      Mis publicaciones
+                    </h2>
+                    <p className="text-xs text-[#64748B]">
+                      Vehículos registrados bajo tu cuenta y su estado de aprobación KYV.
+                    </p>
+                  </div>
+                  <Link
+                    href="/publicar"
+                    className="min-h-[40px] px-4 py-2 rounded-lg bg-[#00B4D8] hover:bg-[#00A2C4] text-[#0F1E36] text-xs font-semibold inline-flex items-center gap-1.5"
+                  >
+                    <span>Publicar vehículo</span>
+                    <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                  </Link>
+                </div>
+
+                {myVehicles.length === 0 ? (
+                  <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-8 text-center text-sm text-[#64748B]">
+                    Aún no has publicado ningún vehículo.
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {myVehicles.map((veh) => (
+                      <div
+                        key={veh.id}
+                        className="rounded-xl border border-[#E2E8F0] bg-white p-4 flex items-center justify-between gap-4"
+                      >
+                        <div>
+                          <p className="text-sm font-bold text-[#0F1E36]">
+                            {veh.make} {veh.model} ({veh.year})
+                          </p>
+                          <p className="text-xs text-[#64748B] mt-0.5">
+                            Placa: {veh.plate} · {veh.city} · ${veh.daily_rate_usd}/día
+                          </p>
+                        </div>
+                        <span
+                          className={`text-xs font-semibold px-2.5 py-1 rounded-full ${
+                            veh.status === 'approved'
+                              ? 'bg-[#F0FDFA] text-[#0086A8]'
+                              : veh.status === 'rejected'
+                                ? 'bg-red-50 text-red-700'
+                                : 'bg-[#F1F5F9] text-[#2B4C7E]'
+                          }`}
+                        >
+                          {veh.status === 'approved'
+                            ? 'Publicado'
+                            : veh.status === 'rejected'
+                              ? 'Rechazado'
+                              : 'En validación'}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             )}
 
             {activeTab === 'carros' && (

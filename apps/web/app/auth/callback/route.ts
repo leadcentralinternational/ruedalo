@@ -25,8 +25,27 @@ export async function GET(request: Request) {
       },
     });
 
-    const { error } = await supabase.auth.exchangeCodeForSession(code);
-    if (!error) {
+    const { data, error } = await supabase.auth.exchangeCodeForSession(code);
+    if (!error && data.user) {
+      const fullName =
+        (data.user.user_metadata?.full_name as string | undefined) ||
+        (data.user.user_metadata?.name as string | undefined) ||
+        data.user.email?.split('@')[0] ||
+        'Usuario RUEDALO';
+
+      await supabase.from('clients').upsert(
+        {
+          id: data.user.id,
+          full_name: fullName,
+          avatar_url: (data.user.user_metadata?.avatar_url as string | undefined) ?? null,
+          phone_whatsapp:
+            (data.user.user_metadata?.phone_whatsapp as string | undefined) ?? null,
+          user_mode:
+            (data.user.user_metadata?.user_mode as string | undefined) ?? 'ambos',
+        },
+        { onConflict: 'id', ignoreDuplicates: true }
+      );
+
       return NextResponse.redirect(`${origin}${safeNext}`);
     }
   }

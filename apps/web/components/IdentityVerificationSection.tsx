@@ -159,7 +159,7 @@ export default function IdentityVerificationSection({
           file: docRawFile,
         });
         await supabase
-          .from('profiles')
+          .from('clients')
           .update({
             national_id_type: docType === 'Pasaporte' ? 'P' : 'V',
             national_id_number: docNumber.trim(),
@@ -199,7 +199,7 @@ export default function IdentityVerificationSection({
           file: licRawFile,
         });
         await supabase
-          .from('profiles')
+          .from('clients')
           .update({
             driver_license_number: licNumber.trim(),
             driver_license_grade: licGrade,

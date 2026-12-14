@@ -37,6 +37,24 @@ export default function AdminVerificationsSection({
   >('todos');
   const [noteDraft, setNoteDraft] = useState('');
   const [noteError, setNoteError] = useState<string | null>(null);
+  const [openingDocPath, setOpeningDocPath] = useState<string | null>(null);
+
+  const handleOpenSignedDoc = async (bucket: string, storagePath: string) => {
+    setOpeningDocPath(storagePath);
+    try {
+      const res = await fetch('/api/storage/signed-url', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ bucket, path: storagePath }),
+      });
+      const data = (await res.json()) as { ok?: boolean; signedUrl?: string };
+      if (data.ok && data.signedUrl) {
+        window.open(data.signedUrl, '_blank', 'noopener,noreferrer');
+      }
+    } finally {
+      setOpeningDocPath(null);
+    }
+  };
 
   const filteredItems = useMemo(() => {
     return verifications.filter((item) => {
@@ -269,10 +287,22 @@ export default function AdminVerificationsSection({
                           {doc.value}
                         </p>
                       </div>
-                      <span className="inline-flex items-center gap-1.5 text-xs font-mono text-[#2B4C7E] shrink-0">
-                        <FileText className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>{doc.fileName}</span>
-                      </span>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="inline-flex items-center gap-1.5 text-xs font-mono text-[#2B4C7E]">
+                          <FileText className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>{doc.fileName}</span>
+                        </span>
+                        {doc.bucket && doc.storagePath && (
+                          <button
+                            type="button"
+                            disabled={openingDocPath === doc.storagePath}
+                            onClick={() => handleOpenSignedDoc(doc.bucket!, doc.storagePath!)}
+                            className="px-2.5 py-1 rounded-md border border-[#CBD5E1] bg-white hover:bg-[#F8FAFC] text-xs font-semibold text-[#0F1E36]"
+                          >
+                            {openingDocPath === doc.storagePath ? 'Abriendo...' : 'Ver (60s)'}
+                          </button>
+                        )}
+                      </div>
                     </li>
                   ))}
                 </ul>

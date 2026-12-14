@@ -1,14 +1,15 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
 import { useSearchParams } from 'next/navigation';
-import { CheckCircle2, ShieldCheck, ArrowRight, Check, Upload } from 'lucide-react';
+import { CheckCircle2, ShieldCheck, ArrowRight, Check, Upload, Lock } from 'lucide-react';
 import Navbar from '@/components/Navbar';
 import Footer from '@/components/Footer';
 import { createBrowserSupabaseClient } from '@ruedalo/db';
-import { uploadVehiclePhotoToR2 } from '@/lib/storage-client';
+import { uploadPrivateKyvDocument, uploadVehiclePhotoToR2 } from '@/lib/storage-client';
+import { useAuthStore } from '@/lib/use-auth-store';
 import { useRuedaloStore } from '@/lib/use-ruedalo-store';
 import {
   calculateHostEarnings,
@@ -33,6 +34,7 @@ const VALID_HOST_CATEGORIES: HostCategory[] = [
 
 export default function PublishCarPageClient() {
   const searchParams = useSearchParams();
+  const { user } = useAuthStore();
   const { publishVehicle } = useRuedaloStore();
 
   const rawCategory = searchParams.get('categoria') as HostCategory | null;
@@ -64,8 +66,36 @@ export default function PublishCarPageClient() {
   const [publishedVehicle, setPublishedVehicle] = useState<Vehicle | null>(null);
   const [photoFile, setPhotoFile] = useState<File | null>(null);
   const [photoPreviewUrl, setPhotoPreviewUrl] = useState<string | null>(null);
+  const [plate, setPlate] = useState('');
+  const [titleDocFile, setTitleDocFile] = useState<File | null>(null);
+  const [rcvDocFile, setRcvDocFile] = useState<File | null>(null);
+  const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [isPublishing, setIsPublishing] = useState(false);
   const [publishNotice, setPublishNotice] = useState<string | null>(null);
+  const [kycStatus, setKycStatus] = useState<string | null>(null);
+  const [kycReason, setKycReason] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!user?.id) {
+      setKycStatus(null);
+      return;
+    }
+    let active = true;
+    const supabase = createBrowserSupabaseClient();
+    supabase
+      .from('clients')
+      .select('kyc_status, kyc_rejection_reason')
+      .eq('id', user.id)
+      .maybeSingle()
+      .then(({ data }) => {
+        if (!active) return;
+        setKycStatus(data?.kyc_status ?? 'not_submitted');
+        setKycReason(data?.kyc_rejection_reason ?? null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [user?.id]);
 
   const parsedRate = Number(form.dailyRate) || 0;
   const hostNetDaily = Math.round(parsedRate * 0.8);
@@ -78,6 +108,21 @@ export default function PublishCarPageClient() {
     e.preventDefault();
     setPublishNotice(null);
     const validationErrors = validateHostListingForm(form);
+    if (plate.trim().length < 5) {
+      validationErrors.plate = 'Ingresa la placa real del vehículo (mín. 5 caracteres).';
+    }
+    if (!titleDocFile) {
+      validationErrors.titleDoc = 'Adjunta el Título de propiedad o Certificado de Registro.';
+    }
+    if (!rcvDocFile) {
+      validationErrors.rcvDoc = 'Adjunta la póliza RCV o seguro vigente.';
+    }
+    if (!photoFile) {
+      validationErrors.photo = 'Adjunta al menos la foto principal del vehículo.';
+    }
+    if (!acceptedTerms) {
+      validationErrors.terms = 'Debes aceptar el contrato de Términos y Condiciones de Anfitrión.';
+    }
     if (Object.keys(validationErrors).length > 0) {
       setErrors(validationErrors);
       return;
@@ -122,7 +167,7 @@ export default function PublishCarPageClient() {
             make: form.brand.trim(),
             model: form.model.trim(),
             year: yearNum,
-            plate: `TMP-${Date.now().toString().slice(-6)}`,
+            plate: plate.trim().toUpperCase(),
             body_type: bodyTypeMap[form.category] ?? 'sedan',
             transmission: form.transmission === 'Automático' ? 'automatic' : 'manual',
             fuel_type: form.fuel,
@@ -131,26 +176,51 @@ export default function PublishCarPageClient() {
             airport_delivery_available: form.airportDelivery,
             daily_rate_usd: rateNum,
             security_deposit_usd: Math.max(120, Math.round(rateNum * 2)),
+            terms_accepted_at: new Date().toISOString(),
           })
           .select('id')
           .single();
 
-        if (!vehErr && insertedVehicle && uploadedObjectKey) {
-          await supabase.from('vehicle_photos').insert({
-            vehicle_id: insertedVehicle.id,
-            object_key: uploadedObjectKey,
-            public_url: finalImageUrl,
-            is_cover: true,
-            sort_order: 0,
-          });
+        if (vehErr) {
+          throw new Error(vehErr.message);
+        }
+
+        if (insertedVehicle) {
+          if (uploadedObjectKey) {
+            await supabase.from('vehicle_photos').insert({
+              vehicle_id: insertedVehicle.id,
+              object_key: uploadedObjectKey,
+              public_url: finalImageUrl,
+              is_cover: true,
+              sort_order: 0,
+            });
+          }
+          if (titleDocFile) {
+            await uploadPrivateKyvDocument({
+              userId: authData.user.id,
+              vehicleId: insertedVehicle.id,
+              docType: 'ownership_title',
+              file: titleDocFile,
+            });
+          }
+          if (rcvDocFile) {
+            await uploadPrivateKyvDocument({
+              userId: authData.user.id,
+              vehicleId: insertedVehicle.id,
+              docType: 'rcv_policy',
+              file: rcvDocFile,
+            });
+          }
         }
       }
     } catch (err) {
       setPublishNotice(
         err instanceof Error
           ? err.message
-          : 'Se publicó en vista previa local; revisa la conexión de almacenamiento.'
+          : 'No se pudo completar la carga del vehículo. Intenta nuevamente.'
       );
+      setIsPublishing(false);
+      return;
     } finally {
       setIsPublishing(false);
     }
@@ -197,6 +267,81 @@ export default function PublishCarPageClient() {
     setErrors({});
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
+
+  if (!user) {
+    return (
+      <div className="min-h-screen flex flex-col bg-white text-[#0F1E36]">
+        <Navbar />
+        <main className="flex-1 py-16 sm:py-24">
+          <div className="max-w-lg mx-auto px-4 sm:px-6 text-center">
+            <div className="w-12 h-12 rounded-2xl bg-[#F8FAFC] border border-[#E2E8F0] flex items-center justify-center mx-auto text-[#2B4C7E]">
+              <Lock className="w-6 h-6" aria-hidden="true" />
+            </div>
+            <h1 className="mt-5 font-display text-2xl sm:text-3xl font-bold tracking-tight text-[#0F1E36]">
+              Inicia sesión para publicar tu vehículo
+            </h1>
+            <p className="mt-3 text-sm sm:text-base text-[#64748B] leading-relaxed">
+              Por seguridad y cumplimiento KYC/KYV, debes ingresar con Google o tu
+              correo antes de registrar un vehículo y subir sus documentos.
+            </p>
+            <div className="mt-7 flex flex-col sm:flex-row justify-center gap-3">
+              <Link
+                href="/ingresar"
+                className="min-h-[46px] px-6 py-3 rounded-xl bg-[#00B4D8] hover:bg-[#00A2C4] text-[#0F1E36] text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors"
+              >
+                <span>Iniciar sesión</span>
+                <ArrowRight className="w-4 h-4" aria-hidden="true" />
+              </Link>
+              <Link
+                href="/registro"
+                className="min-h-[46px] px-6 py-3 rounded-xl border border-[#CBD5E1] text-[#0F1E36] text-sm font-medium hover:bg-[#F8FAFC] inline-flex items-center justify-center transition-colors"
+              >
+                Crear cuenta con Google o correo
+              </Link>
+            </div>
+          </div>
+        </main>
+        <Footer />
+      </div>
+    );
+  }
+
+  if (kycStatus !== null && kycStatus !== 'approved') {
+    return (
+      <div className="min-h-screen flex flex-col bg-white text-[#0F1E36]">
+        <Navbar />
+        <main className="flex-1 py-16 sm:py-24">
+          <div className="max-w-lg mx-auto px-4 sm:px-6 text-center">
+            <div className="w-12 h-12 rounded-2xl bg-[#F8FAFC] border border-[#E2E8F0] flex items-center justify-center mx-auto text-[#2B4C7E]">
+              <ShieldCheck className="w-6 h-6" aria-hidden="true" />
+            </div>
+            <h1 className="mt-5 font-display text-2xl sm:text-3xl font-bold tracking-tight text-[#0F1E36]">
+              {kycStatus === 'pending_review'
+                ? 'Tu validación de identidad está en revisión'
+                : 'Valida tu identidad antes de publicar un carro'}
+            </h1>
+            <p className="mt-3 text-sm sm:text-base text-[#64748B] leading-relaxed">
+              {kycStatus === 'pending_review'
+                ? 'Ya recibimos tus documentos KYC. En cuanto un administrador apruebe tu identidad, se habilitará el registro de vehículos.'
+                : kycStatus === 'rejected'
+                  ? `Tu validación fue observada: ${kycReason ?? 'corrige tus documentos en Mi perfil para continuar.'}`
+                  : 'Primero debes completar la validación de correo y tu expediente de identidad (KYC) en Mi perfil.'}
+            </p>
+            <div className="mt-7 flex justify-center">
+              <Link
+                href="/perfil"
+                className="min-h-[46px] px-6 py-3 rounded-xl bg-[#00B4D8] hover:bg-[#00A2C4] text-[#0F1E36] text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors"
+              >
+                <span>Ir a Mi perfil</span>
+                <ArrowRight className="w-4 h-4" aria-hidden="true" />
+              </Link>
+            </div>
+          </div>
+        </main>
+        <Footer />
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen flex flex-col bg-white text-[#0F1E36]">
@@ -646,6 +791,28 @@ export default function PublishCarPageClient() {
 
                   <div>
                     <label
+                      htmlFor="host-plate"
+                      className="block text-xs font-medium text-[#0F1E36]"
+                    >
+                      Placa del vehículo
+                    </label>
+                    <input
+                      id="host-plate"
+                      type="text"
+                      value={plate}
+                      onChange={(e) => setPlate(e.target.value)}
+                      placeholder="Ej. AB123CD"
+                      className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#2B4C7E] uppercase"
+                    />
+                    {errors.plate && (
+                      <p role="alert" className="mt-1 text-xs text-red-700">
+                        {errors.plate}
+                      </p>
+                    )}
+                  </div>
+
+                  <div>
+                    <label
                       htmlFor="host-photo"
                       className="block text-xs font-medium text-[#0F1E36]"
                     >
@@ -675,6 +842,94 @@ export default function PublishCarPageClient() {
                         }}
                       />
                     </label>
+                    {errors.photo && (
+                      <p role="alert" className="mt-1 text-xs text-red-700">
+                        {errors.photo}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label
+                        htmlFor="kyv-title-doc"
+                        className="block text-xs font-medium text-[#0F1E36]"
+                      >
+                        Título de propiedad / Registro (KYV privado)
+                      </label>
+                      <label
+                        htmlFor="kyv-title-doc"
+                        className="mt-1.5 flex items-center gap-2.5 px-3.5 py-2.5 border border-dashed border-[#CBD5E1] rounded-lg cursor-pointer hover:border-[#2B4C7E] bg-[#F8FAFC]"
+                      >
+                        <Upload className="w-4 h-4 text-[#2B4C7E] shrink-0" aria-hidden="true" />
+                        <span className="text-xs text-[#0F1E36] truncate">
+                          {titleDocFile ? titleDocFile.name : 'Subir título (PDF o foto)'}
+                        </span>
+                        <input
+                          id="kyv-title-doc"
+                          type="file"
+                          accept="image/*,.pdf"
+                          className="sr-only"
+                          onChange={(e) => setTitleDocFile(e.target.files?.[0] ?? null)}
+                        />
+                      </label>
+                      {errors.titleDoc && (
+                        <p role="alert" className="mt-1 text-xs text-red-700">
+                          {errors.titleDoc}
+                        </p>
+                      )}
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="kyv-rcv-doc"
+                        className="block text-xs font-medium text-[#0F1E36]"
+                      >
+                        Póliza RCV / Seguro vigente (KYV privado)
+                      </label>
+                      <label
+                        htmlFor="kyv-rcv-doc"
+                        className="mt-1.5 flex items-center gap-2.5 px-3.5 py-2.5 border border-dashed border-[#CBD5E1] rounded-lg cursor-pointer hover:border-[#2B4C7E] bg-[#F8FAFC]"
+                      >
+                        <Upload className="w-4 h-4 text-[#2B4C7E] shrink-0" aria-hidden="true" />
+                        <span className="text-xs text-[#0F1E36] truncate">
+                          {rcvDocFile ? rcvDocFile.name : 'Subir RCV / póliza (PDF o foto)'}
+                        </span>
+                        <input
+                          id="kyv-rcv-doc"
+                          type="file"
+                          accept="image/*,.pdf"
+                          className="sr-only"
+                          onChange={(e) => setRcvDocFile(e.target.files?.[0] ?? null)}
+                        />
+                      </label>
+                      {errors.rcvDoc && (
+                        <p role="alert" className="mt-1 text-xs text-red-700">
+                          {errors.rcvDoc}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="pt-1">
+                    <label className="flex items-start gap-2.5 cursor-pointer text-xs text-[#0F1E36]">
+                      <input
+                        type="checkbox"
+                        checked={acceptedTerms}
+                        onChange={(e) => setAcceptedTerms(e.target.checked)}
+                        className="mt-0.5 h-4 w-4 rounded border-[#CBD5E1]"
+                      />
+                      <span>
+                        Acepto el <strong>Contrato de Términos y Condiciones de Anfitrión</strong>,
+                        declaro que los documentos del vehículo son legítimos y entiendo que la
+                        publicación quedará en revisión administrativa hasta ser aprobada.
+                      </span>
+                    </label>
+                    {errors.terms && (
+                      <p role="alert" className="mt-1 text-xs text-red-700">
+                        {errors.terms}
+                      </p>
+                    )}
                   </div>
                 </section>
 
