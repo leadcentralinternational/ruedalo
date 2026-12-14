@@ -47,7 +47,7 @@ export async function uploadPrivateKycDocument(params: {
   }
 
   await supabase
-    .from('profiles')
+    .from('clients')
     .update({ kyc_status: 'pending_review', updated_at: new Date().toISOString() })
     .eq('id', params.userId);
 

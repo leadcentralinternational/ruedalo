@@ -91,7 +91,7 @@ export default function ProfilePageClient() {
     const loadDbProfileData = async () => {
       const [profRes, docsRes, vehRes] = await Promise.all([
         supabase
-          .from('profiles')
+          .from('clients')
           .select('kyc_status, kyc_rejection_reason')
           .eq('id', user.id)
           .maybeSingle(),

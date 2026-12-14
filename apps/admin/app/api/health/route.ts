@@ -10,7 +10,7 @@ export async function GET() {
 
   try {
     const supabase = createAdminServiceClient();
-    const { error } = await supabase.from('admin_users').select('id').limit(1);
+    const { error } = await supabase.from('users').select('id').limit(1);
 
     if (error && error.code !== 'PGRST116') {
       const payload: HealthCheckResult = {

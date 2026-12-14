@@ -43,7 +43,7 @@ export async function GET() {
 
     const adminClient = createAdminServiceClient();
     const { data: adminRow } = await adminClient
-      .from('admin_users')
+      .from('users')
       .select('id, is_active')
       .eq('id', authData.user.id)
       .maybeSingle();
@@ -54,7 +54,7 @@ export async function GET() {
 
     const [profilesRes, kycDocsRes, vehiclesRes, vehicleDocsRes, vehiclePhotosRes, bookingsRes, authUsersRes] =
       await Promise.all([
-        adminClient.from('profiles').select('*').order('created_at', { ascending: false }),
+        adminClient.from('clients').select('*').order('created_at', { ascending: false }),
         adminClient.from('kyc_documents').select('*').order('created_at', { ascending: false }),
         adminClient.from('vehicles').select('*').order('created_at', { ascending: false }),
         adminClient.from('vehicle_documents').select('*').order('created_at', { ascending: false }),
