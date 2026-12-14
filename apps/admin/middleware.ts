@@ -1,7 +1,14 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { createServerSupabaseClient } from '@ruedalo/db';
 
-const PUBLIC_PATHS = ['/login', '/auth/callback', '/api/health', '/api/auth/bootstrap-status'];
+const PUBLIC_PATHS = [
+  '/login',
+  '/auth/callback',
+  '/api/health',
+  '/api/auth/bootstrap-status',
+  '/assets',
+  '/images',
+];
 
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
@@ -9,7 +16,7 @@ export async function middleware(request: NextRequest) {
   if (
     PUBLIC_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`)) ||
     pathname.startsWith('/_next') ||
-    pathname === '/favicon.ico'
+    /\.(?:svg|png|jpg|jpeg|gif|webp|ico)$/i.test(pathname)
   ) {
     return NextResponse.next();
   }
@@ -46,5 +53,7 @@ export async function middleware(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ['/((?!_next/static|_next/image|favicon.ico).*)'],
+  matcher: [
+    '/((?!_next/static|_next/image|favicon.ico|assets/|images/|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)',
+  ],
 };
