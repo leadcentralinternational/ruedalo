@@ -57,6 +57,9 @@ export async function GET(request: Request) {
       return NextResponse.redirect(`${origin}/login?error=bootstrap_failed`);
     }
 
+    // Asegurar que el usuario admin no exista como usuario público en profiles
+    await adminClient.from('profiles').delete().eq('id', data.user.id);
+
     return NextResponse.redirect(`${origin}/`);
   }
 

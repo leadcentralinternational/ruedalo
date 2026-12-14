@@ -136,6 +136,13 @@ export function useAuthStore() {
         const authUser = data.user;
         if (!authUser) return;
 
+        const { data: isAdmin } = await supabase.rpc('is_admin');
+        if (isAdmin === true) {
+          await supabase.auth.signOut();
+          if (active) setUser(null);
+          return;
+        }
+
         const { data: profile } = await supabase
           .from('profiles')
           .select('full_name, phone_whatsapp, city, user_mode, attribution_first_touch')
