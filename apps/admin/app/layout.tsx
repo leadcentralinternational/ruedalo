@@ -1,7 +1,8 @@
 import type { Metadata } from 'next';
+import './globals.css';
 
 export const metadata: Metadata = {
-  title: 'Rentalo / Ruedalo — Backoffice Administrativo',
+  title: 'RUEDALO Admin — Backoffice Operativo',
   description: 'Panel administrativo aislado conectado directamente a PostgreSQL (Supabase).',
 };
 
@@ -10,9 +11,7 @@ export default function RootLayout({
 }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="es">
-      <body style={{ margin: 0, fontFamily: 'system-ui, sans-serif', background: '#0b1020', color: '#e6ecf8' }}>
-        {children}
-      </body>
+      <body className="bg-[#F8FAFC] text-[#0F1E36] antialiased">{children}</body>
     </html>
   );
 }
