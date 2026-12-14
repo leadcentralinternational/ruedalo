@@ -1,5 +1,10 @@
+import { Suspense } from 'react';
 import AuthPageClient from '@/components/AuthPageClient';
 
 export default function RegistroPage() {
-  return <AuthPageClient mode="register" />;
+  return (
+    <Suspense fallback={null}>
+      <AuthPageClient mode="register" />
+    </Suspense>
+  );
 }

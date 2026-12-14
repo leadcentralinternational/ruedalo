@@ -27,6 +27,11 @@ export async function GET(request: Request) {
 
     const { error } = await supabase.auth.exchangeCodeForSession(code);
     if (!error) {
+      const { data: isAdmin } = await supabase.rpc('is_admin');
+      if (isAdmin === true) {
+        await supabase.auth.signOut();
+        return NextResponse.redirect(`${origin}/ingresar?error=admin_not_allowed`);
+      }
       return NextResponse.redirect(`${origin}${safeNext}`);
     }
   }

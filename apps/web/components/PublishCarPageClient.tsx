@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
 import { useSearchParams } from 'next/navigation';
@@ -72,6 +72,30 @@ export default function PublishCarPageClient() {
   const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [isPublishing, setIsPublishing] = useState(false);
   const [publishNotice, setPublishNotice] = useState<string | null>(null);
+  const [kycStatus, setKycStatus] = useState<string | null>(null);
+  const [kycReason, setKycReason] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!user?.id) {
+      setKycStatus(null);
+      return;
+    }
+    let active = true;
+    const supabase = createBrowserSupabaseClient();
+    supabase
+      .from('profiles')
+      .select('kyc_status, kyc_rejection_reason')
+      .eq('id', user.id)
+      .maybeSingle()
+      .then(({ data }) => {
+        if (!active) return;
+        setKycStatus(data?.kyc_status ?? 'not_submitted');
+        setKycReason(data?.kyc_rejection_reason ?? null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [user?.id]);
 
   const parsedRate = Number(form.dailyRate) || 0;
   const hostNetDaily = Math.round(parsedRate * 0.8);
@@ -273,6 +297,43 @@ export default function PublishCarPageClient() {
                 className="min-h-[46px] px-6 py-3 rounded-xl border border-[#CBD5E1] text-[#0F1E36] text-sm font-medium hover:bg-[#F8FAFC] inline-flex items-center justify-center transition-colors"
               >
                 Crear cuenta con Google o correo
+              </Link>
+            </div>
+          </div>
+        </main>
+        <Footer />
+      </div>
+    );
+  }
+
+  if (kycStatus !== null && kycStatus !== 'approved') {
+    return (
+      <div className="min-h-screen flex flex-col bg-white text-[#0F1E36]">
+        <Navbar />
+        <main className="flex-1 py-16 sm:py-24">
+          <div className="max-w-lg mx-auto px-4 sm:px-6 text-center">
+            <div className="w-12 h-12 rounded-2xl bg-[#F8FAFC] border border-[#E2E8F0] flex items-center justify-center mx-auto text-[#2B4C7E]">
+              <ShieldCheck className="w-6 h-6" aria-hidden="true" />
+            </div>
+            <h1 className="mt-5 font-display text-2xl sm:text-3xl font-bold tracking-tight text-[#0F1E36]">
+              {kycStatus === 'pending_review'
+                ? 'Tu validación de identidad está en revisión'
+                : 'Valida tu identidad antes de publicar un carro'}
+            </h1>
+            <p className="mt-3 text-sm sm:text-base text-[#64748B] leading-relaxed">
+              {kycStatus === 'pending_review'
+                ? 'Ya recibimos tus documentos KYC. En cuanto un administrador apruebe tu identidad, se habilitará el registro de vehículos.'
+                : kycStatus === 'rejected'
+                  ? `Tu validación fue observada: ${kycReason ?? 'corrige tus documentos en Mi perfil para continuar.'}`
+                  : 'Primero debes completar la validación de correo y tu expediente de identidad (KYC) en Mi perfil.'}
+            </p>
+            <div className="mt-7 flex justify-center">
+              <Link
+                href="/perfil"
+                className="min-h-[46px] px-6 py-3 rounded-xl bg-[#00B4D8] hover:bg-[#00A2C4] text-[#0F1E36] text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors"
+              >
+                <span>Ir a Mi perfil</span>
+                <ArrowRight className="w-4 h-4" aria-hidden="true" />
               </Link>
             </div>
           </div>

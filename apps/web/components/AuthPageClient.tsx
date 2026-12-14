@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { captureFirstTouchUtm } from '@/lib/utm';
 import {
   Mail,
@@ -33,6 +33,8 @@ interface AuthPageClientProps {
 
 export default function AuthPageClient({ mode }: AuthPageClientProps) {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const urlError = searchParams.get('error');
   const { user, signIn, signInWithEmail, signUpWithEmail, signInWithGoogle } =
     useAuthStore();
 
@@ -41,7 +43,13 @@ export default function AuthPageClient({ mode }: AuthPageClientProps) {
   const [socialEmail, setSocialEmail] = useState('');
   const [socialError, setSocialError] = useState<string | null>(null);
   const [authStatusMessage, setAuthStatusMessage] = useState<string | null>(null);
-  const [authErrorMessage, setAuthErrorMessage] = useState<string | null>(null);
+  const [authErrorMessage, setAuthErrorMessage] = useState<string | null>(
+    urlError === 'admin_not_allowed'
+      ? 'Las cuentas administrativas deben ingresar exclusivamente por el Backoffice Admin.'
+      : urlError === 'auth_callback_failed'
+        ? 'No se pudo completar el inicio de sesión. Intenta nuevamente.'
+        : null
+  );
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
