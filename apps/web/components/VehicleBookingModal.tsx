@@ -15,6 +15,8 @@ import {
   Fuel,
   Gauge,
 } from 'lucide-react';
+import { createBrowserSupabaseClient } from '@ruedalo/db';
+import { useAuthStore } from '@/lib/use-auth-store';
 import {
   PROTECTION_PLANS,
   calculateTripDays,
@@ -49,6 +51,8 @@ export default function VehicleBookingModal({
   onClose,
   onConfirmBooking,
 }: VehicleBookingModalProps) {
+  const { user } = useAuthStore();
+  const [kycStatus, setKycStatus] = useState<string | null>(null);
   const [startDate, setStartDate] = useState(initialStartDate);
   const [endDate, setEndDate] = useState(initialEndDate);
   const [protectionPlan, setProtectionPlan] =
@@ -69,6 +73,26 @@ export default function VehicleBookingModal({
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [onClose]);
+
+  useEffect(() => {
+    if (!user?.id) {
+      setKycStatus(null);
+      return;
+    }
+    let active = true;
+    const supabase = createBrowserSupabaseClient();
+    supabase
+      .from('profiles')
+      .select('kyc_status')
+      .eq('id', user.id)
+      .maybeSingle()
+      .then(({ data }) => {
+        if (active) setKycStatus(data?.kyc_status ?? 'not_submitted');
+      });
+    return () => {
+      active = false;
+    };
+  }, [user?.id]);
 
   const rawDays = calculateTripDays(startDate, endDate);
   const pricing = calculateTripPricing({
@@ -243,6 +267,50 @@ export default function VehicleBookingModal({
               >
                 Ver en Mis viajes
               </Link>
+            </div>
+          </div>
+        ) : !user || kycStatus !== 'approved' ? (
+          <div className="p-6 sm:p-10 max-w-lg mx-auto text-center space-y-4">
+            <div className="w-12 h-12 rounded-2xl bg-[#F8FAFC] border border-[#E2E8F0] flex items-center justify-center mx-auto text-[#2B4C7E]">
+              <ShieldCheck className="w-6 h-6" aria-hidden="true" />
+            </div>
+            <h3 className="font-display text-xl font-bold text-[#0F1E36]">
+              {!user
+                ? 'Inicia sesión para alquilar este vehículo'
+                : 'Validación de identidad requerida (KYC)'}
+            </h3>
+            <p className="text-sm text-[#64748B] leading-relaxed">
+              {!user
+                ? 'Para solicitar un alquiler en RUEDALO debes iniciar sesión (con Google o tu correo) y completar tu verificación de identidad.'
+                : 'Tu cuenta aún no tiene la validación de identidad aprobada. Sube tus documentos en Mi Perfil o espera la aprobación del administrador para poder reservar.'}
+            </p>
+            <div className="pt-2 flex flex-col sm:flex-row justify-center gap-3">
+              {!user ? (
+                <>
+                  <Link
+                    href="/ingresar"
+                    onClick={onClose}
+                    className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[#00B4D8] hover:bg-[#00A2C4] text-[#0F1E36] text-sm font-semibold inline-flex items-center justify-center"
+                  >
+                    Iniciar sesión
+                  </Link>
+                  <Link
+                    href="/registro"
+                    onClick={onClose}
+                    className="min-h-[44px] px-5 py-2.5 rounded-xl border border-[#CBD5E1] text-[#0F1E36] text-sm font-medium hover:bg-[#F8FAFC] inline-flex items-center justify-center"
+                  >
+                    Crear cuenta
+                  </Link>
+                </>
+              ) : (
+                <Link
+                  href="/perfil"
+                  onClick={onClose}
+                  className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[#00B4D8] hover:bg-[#00A2C4] text-[#0F1E36] text-sm font-semibold inline-flex items-center justify-center"
+                >
+                  Ir a Mi perfil / Validación
+                </Link>
+              )}
             </div>
           </div>
         ) : (

@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useMemo, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import {
   DEFAULT_PLATFORM_SETTINGS,
   transitionBookingStatus,
@@ -12,12 +12,6 @@ import {
   type KycReviewItem,
   type PlatformSettings,
 } from './admin-logic';
-import {
-  INITIAL_ADMIN_BOOKINGS,
-  INITIAL_ADMIN_USERS,
-  INITIAL_ADMIN_VEHICLES,
-  INITIAL_KYC_QUEUE,
-} from './admin-seed';
 import type { UserRole } from './auth-verification';
 
 const ADMIN_STORAGE_KEYS = {
@@ -107,42 +101,50 @@ function useStoredState<T>(
   return [value, setValue];
 }
 
-const SEED_BOOKINGS_STR = JSON.stringify(INITIAL_ADMIN_BOOKINGS);
-const SEED_VEHICLES_STR = JSON.stringify(INITIAL_ADMIN_VEHICLES);
-const SEED_KYC_STR = JSON.stringify(INITIAL_KYC_QUEUE);
-const SEED_USERS_STR = JSON.stringify(INITIAL_ADMIN_USERS);
+const EMPTY_ARRAY: never[] = [];
 const SEED_SETTINGS_STR = JSON.stringify(DEFAULT_PLATFORM_SETTINGS);
 
 export function useAdminStore() {
-  const [bookings, setBookings] = useStoredState<AdminBooking[]>(
-    ADMIN_STORAGE_KEYS.bookings,
-    SEED_BOOKINGS_STR,
-    INITIAL_ADMIN_BOOKINGS
-  );
-
-  const [vehicles, setVehicles] = useStoredState<AdminVehicle[]>(
-    ADMIN_STORAGE_KEYS.vehicles,
-    SEED_VEHICLES_STR,
-    INITIAL_ADMIN_VEHICLES
-  );
-
-  const [verifications, setVerifications] = useStoredState<KycReviewItem[]>(
-    ADMIN_STORAGE_KEYS.verifications,
-    SEED_KYC_STR,
-    INITIAL_KYC_QUEUE
-  );
-
-  const [users, setUsers] = useStoredState<AdminUserRecord[]>(
-    ADMIN_STORAGE_KEYS.users,
-    SEED_USERS_STR,
-    INITIAL_ADMIN_USERS
-  );
+  const [bookings, setBookings] = useState<AdminBooking[]>(EMPTY_ARRAY);
+  const [vehicles, setVehicles] = useState<AdminVehicle[]>(EMPTY_ARRAY);
+  const [verifications, setVerifications] = useState<KycReviewItem[]>(EMPTY_ARRAY);
+  const [users, setUsers] = useState<AdminUserRecord[]>(EMPTY_ARRAY);
 
   const [settings, setSettings] = useStoredState<PlatformSettings>(
     ADMIN_STORAGE_KEYS.settings,
     SEED_SETTINGS_STR,
     DEFAULT_PLATFORM_SETTINGS
   );
+
+  // Cargar datos reales desde PostgreSQL (0 usuarios/vehículos si la DB está vacía)
+  useEffect(() => {
+    let active = true;
+    fetch('/api/admin/data')
+      .then((res) => (res.ok ? res.json() : null))
+      .then(
+        (
+          data: {
+            ok?: boolean;
+            users?: AdminUserRecord[];
+            vehicles?: AdminVehicle[];
+            verifications?: KycReviewItem[];
+            bookings?: AdminBooking[];
+          } | null
+        ) => {
+          if (!active || !data?.ok) return;
+          if (Array.isArray(data.users)) setUsers(data.users);
+          if (Array.isArray(data.vehicles)) setVehicles(data.vehicles);
+          if (Array.isArray(data.verifications)) setVerifications(data.verifications);
+          if (Array.isArray(data.bookings)) setBookings(data.bookings);
+        }
+      )
+      .catch(() => {
+        // Mantiene arreglos vacíos si falla la red
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const addBooking = useCallback(
     (record: AdminBooking) => {
@@ -243,6 +245,19 @@ export function useAdminStore() {
           return item;
         })
       );
+
+      if (targetItem) {
+        void fetch('/api/admin/verifications/review', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            itemId,
+            kind: targetItem.kind,
+            decision,
+            reviewerNote,
+          }),
+        });
+      }
 
       if (targetItem && targetItem.kind === 'identidad') {
         const email = targetItem.applicantEmail.toLowerCase();

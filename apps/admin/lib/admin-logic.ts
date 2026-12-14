@@ -90,7 +90,13 @@ export interface KycReviewItem {
   submittedAt: string;
   status: AdminDecisionStatus;
   reviewerNote?: string;
-  checklist: { label: string; value: string; fileName: string }[];
+  checklist: {
+    label: string;
+    value: string;
+    fileName: string;
+    bucket?: string;
+    storagePath?: string;
+  }[];
 }
 
 export interface AdminUserRecord {

@@ -1,8 +1,9 @@
 'use client';
 
-import { useMemo, useSyncExternalStore, useCallback } from 'react';
-import { INITIAL_VEHICLES } from '@/lib/catalog';
-import type { BookingRecord, Vehicle } from '@/lib/rental-logic';
+import { useMemo, useSyncExternalStore, useCallback, useEffect, useState } from 'react';
+import { createBrowserSupabaseClient } from '@ruedalo/db';
+import { CATEGORY_FALLBACK_IMAGE } from '@/lib/catalog';
+import type { BookingRecord, Vehicle, VehicleCategory } from '@/lib/rental-logic';
 
 export const STORAGE_KEYS = {
   favorites: 'ruedalo_favorites_v1',
@@ -95,10 +96,71 @@ export function useRuedaloStore() {
   const [customVehicles, setCustomVehicles] = useStoredList<Vehicle>(
     STORAGE_KEYS.customVehicles
   );
+  const [dbVehicles, setDbVehicles] = useState<Vehicle[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    try {
+      const supabase = createBrowserSupabaseClient();
+      const loadVehicles = async () => {
+        const { data } = await supabase
+          .from('vehicles')
+          .select('id, host_id, make, model, year, body_type, city, airport_delivery_available, daily_rate_usd, security_deposit_usd, seats, transmission, fuel_type, zone, vehicle_photos(public_url, is_cover)')
+          .eq('status', 'approved')
+          .order('created_at', { ascending: false });
+
+        if (!active || !data) return;
+
+        const mapped: Vehicle[] = data.map((v: Record<string, unknown>) => {
+          const body = String(v.body_type ?? 'sedan');
+          const category: VehicleCategory =
+            body === '4x4' ? '4x4' : body === 'suv' ? 'SUV' : 'Sedán';
+          const photos = (v.vehicle_photos as { public_url: string; is_cover: boolean }[] | null) ?? [];
+          const cover = photos.find((p) => p.is_cover) ?? photos[0];
+          const imageUrl = cover?.public_url?.startsWith('http')
+            ? cover.public_url
+            : CATEGORY_FALLBACK_IMAGE[category];
+          return {
+            id: String(v.id),
+            title: `${v.make} ${v.model}`,
+            brand: String(v.make),
+            model: String(v.model),
+            year: Number(v.year),
+            category,
+            city: String(v.city ?? 'Caracas'),
+            airportDelivery: Boolean(v.airport_delivery_available),
+            dailyRate: Number(v.daily_rate_usd ?? 0),
+            depositAmount: Number(v.security_deposit_usd ?? 0),
+            rating: 5.0,
+            tripsCount: 0,
+            seats: Number(v.seats ?? 5),
+            transmission: v.transmission === 'automatic' ? 'Automático' : 'Sincrónico',
+            fuel: (String(v.fuel_type ?? 'Gasolina') as Vehicle['fuel']),
+            mileagePolicy: '300 km/día incluidos',
+            imageUrl,
+            hostName: 'Anfitrión verificado',
+            hostTrips: 0,
+            hostResponseMinutes: 15,
+            instantBook: false,
+            pickupZone: String(v.zone ?? v.city ?? 'Caracas'),
+            description: '',
+            features: ['Verificado en RUEDALO'],
+          };
+        });
+        setDbVehicles(mapped);
+      };
+      void loadVehicles();
+    } catch {
+      // Mantiene lista vacía si no hay env
+    }
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const allVehicles = useMemo(
-    () => [...customVehicles, ...INITIAL_VEHICLES],
-    [customVehicles]
+    () => dbVehicles,
+    [dbVehicles]
   );
 
   const favoriteVehicles = useMemo(
