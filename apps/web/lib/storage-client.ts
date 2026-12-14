@@ -55,6 +55,46 @@ export async function uploadPrivateKycDocument(params: {
 }
 
 /**
+ * Sube un documento sensible KYV (título de propiedad, RCV/póliza) directamente
+ * al bucket privado kyv-documents bajo /{userId}/{vehicleId}/...
+ */
+export async function uploadPrivateKyvDocument(params: {
+  userId: string;
+  vehicleId: string;
+  docType: 'ownership_title' | 'rcv_policy';
+  file: File;
+}): Promise<{ storagePath: string }> {
+  const supabase = createBrowserSupabaseClient();
+  const safeName = params.file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
+  const storagePath = `${params.userId}/${params.vehicleId}/${params.docType}-${Date.now()}-${safeName}`;
+
+  const { error: uploadError } = await supabase.storage
+    .from(SUPABASE_PRIVATE_BUCKETS.KYV)
+    .upload(storagePath, params.file, {
+      cacheControl: '3600',
+      upsert: false,
+      contentType: params.file.type || 'application/octet-stream',
+    });
+
+  if (uploadError) {
+    throw new Error(`Error subiendo documento KYV: ${uploadError.message}`);
+  }
+
+  const { error: insertError } = await supabase.from('vehicle_documents').insert({
+    vehicle_id: params.vehicleId,
+    doc_type: params.docType,
+    storage_path: storagePath,
+    status: 'pending_review',
+  });
+
+  if (insertError) {
+    throw new Error(`Error registrando documento KYV: ${insertError.message}`);
+  }
+
+  return { storagePath };
+}
+
+/**
  * Solicita una Presigned PUT URL y sube la foto del vehículo directamente a Cloudflare R2.
  */
 export async function uploadVehiclePhotoToR2(params: {

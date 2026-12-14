@@ -5,6 +5,7 @@ import Link from 'next/link';
 import Image from 'next/image';
 import { usePathname } from 'next/navigation';
 import { Menu, X } from 'lucide-react';
+import NotificationBell from '@/components/NotificationBell';
 import { useRuedaloStore } from '@/lib/use-ruedalo-store';
 import { useAuthStore } from '@/lib/use-auth-store';
 
@@ -80,8 +81,9 @@ export default function Navbar() {
           })}
         </nav>
 
-        {/* Zone 3: Single primary action linking to /publicar + mobile toggle */}
+        {/* Zone 3: Notification bell + Single primary action linking to /publicar + mobile toggle */}
         <div className="flex items-center gap-3 shrink-0">
+          {user && <NotificationBell userId={user.id} />}
           <Link
             href="/publicar"
             aria-current={isActive('/publicar') ? 'page' : undefined}
