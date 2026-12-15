@@ -95,6 +95,8 @@ export interface KycReviewItem {
     label: string;
     value: string;
     docStatus?: string;
+    reviewerNote?: string;
+    expiresAt?: string;
     fileName: string;
     bucket?: string;
     storagePath?: string;

@@ -232,41 +232,44 @@ export function useAdminStore() {
       reviewerNote: string,
       documentId?: string
     ) => {
-      let targetItem: KycReviewItem | undefined;
+      const targetItem = verifications.find((item) => item.id === itemId);
+      if (!targetItem) return;
+
       let computedGlobalDecision: AdminDecisionStatus = decision;
+      const nextDocStatus = decision === 'verificado' ? 'approved' : 'rejected';
+      const nextChecklist = targetItem.checklist.map((doc) => {
+        if (!documentId || doc.id === documentId) {
+          return {
+            ...doc,
+            docStatus: nextDocStatus,
+            value: nextDocStatus,
+            reviewerNote: reviewerNote.trim() || doc.reviewerNote,
+          };
+        }
+        return doc;
+      });
+
+      if (documentId) {
+        const statuses = nextChecklist.map((d) => d.docStatus ?? d.value);
+        const hasRejected = statuses.includes('rejected');
+        const allApproved =
+          statuses.length > 0 &&
+          statuses.every((s) => s === 'approved') &&
+          (targetItem.kind !== 'identidad' || statuses.length >= 3);
+        computedGlobalDecision = hasRejected
+          ? 'rechazado'
+          : allApproved
+            ? 'verificado'
+            : 'en_revision';
+      }
 
       setVerifications((prev) =>
         prev.map((item) => {
           if (item.id === itemId) {
-            targetItem = item;
-            const nextDocStatus = decision === 'verificado' ? 'approved' : 'rejected';
-            const nextChecklist = item.checklist.map((doc) => {
-              if (!documentId || doc.id === documentId) {
-                return { ...doc, docStatus: nextDocStatus, value: nextDocStatus };
-              }
-              return doc;
-            });
-
-            if (documentId) {
-              const statuses = nextChecklist.map((d) => d.docStatus ?? d.value);
-              const hasRejected = statuses.includes('rejected');
-              const allApproved =
-                statuses.length > 0 &&
-                statuses.every((s) => s === 'approved') &&
-                (item.kind !== 'identidad' || statuses.length >= 3);
-              computedGlobalDecision = hasRejected
-                ? 'rechazado'
-                : allApproved
-                  ? 'verificado'
-                  : 'en_revision';
-            } else {
-              computedGlobalDecision = decision;
-            }
-
             return {
               ...item,
               status: computedGlobalDecision,
-              reviewerNote: reviewerNote.trim() || undefined,
+              reviewerNote: reviewerNote.trim() || item.reviewerNote,
               checklist: nextChecklist,
             };
           }
@@ -274,19 +277,17 @@ export function useAdminStore() {
         })
       );
 
-      if (targetItem) {
-        void fetch('/api/admin/verifications/review', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            itemId,
-            kind: targetItem.kind,
-            decision,
-            reviewerNote,
-            ...(documentId ? { documentId } : {}),
-          }),
-        });
-      }
+      void fetch('/api/admin/verifications/review', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          itemId,
+          kind: targetItem.kind,
+          decision,
+          reviewerNote,
+          ...(documentId ? { documentId } : {}),
+        }),
+      });
 
       if (targetItem && targetItem.kind === 'identidad') {
         const email = targetItem.applicantEmail.toLowerCase();
@@ -312,7 +313,7 @@ export function useAdminStore() {
         );
       }
     },
-    [setVerifications, setUsers, setVehicles]
+    [verifications, setVerifications, setUsers, setVehicles]
   );
 
   const toggleUserSuspension = useCallback(

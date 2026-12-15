@@ -57,6 +57,7 @@ export async function POST(request: Request) {
           .from('kyc_documents')
           .update({
             status: approved ? 'approved' : 'rejected',
+            reviewer_note: body.reviewerNote ?? null,
             reviewed_by: adminRow.id,
             reviewed_at: now,
           })
@@ -157,6 +158,7 @@ export async function POST(request: Request) {
           .from('vehicle_documents')
           .update({
             status: approved ? 'approved' : 'rejected',
+            reviewer_note: body.reviewerNote ?? null,
             reviewed_by: adminRow.id,
             reviewed_at: now,
           })

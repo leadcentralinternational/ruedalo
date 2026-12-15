@@ -18,6 +18,7 @@ export async function uploadPrivateKycDocument(params: {
   userId: string;
   docType: KycDocType;
   file: File;
+  expiresAt?: string;
 }): Promise<{ storagePath: string }> {
   const supabase = createBrowserSupabaseClient();
   const safeName = params.file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
@@ -39,6 +40,7 @@ export async function uploadPrivateKycDocument(params: {
     user_id: params.userId,
     doc_type: params.docType,
     storage_path: storagePath,
+    expires_at: params.expiresAt || null,
     status: 'pending_review',
   });
 

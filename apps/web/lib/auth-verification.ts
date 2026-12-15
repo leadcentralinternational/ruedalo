@@ -174,6 +174,12 @@ export function validateRegisterForm(
   return errors;
 }
 
+export function isPastExpiryDate(dateStr: string): boolean {
+  if (!dateStr) return false;
+  const todayISO = new Date().toISOString().slice(0, 10);
+  return dateStr < todayISO;
+}
+
 export function validateIdentityDocument(input: {
   docNumber: string;
   expiryDate: string;
@@ -186,6 +192,8 @@ export function validateIdentityDocument(input: {
   }
   if (!input.expiryDate) {
     errors.expiryDate = 'Indica la fecha de vencimiento.';
+  } else if (isPastExpiryDate(input.expiryDate)) {
+    errors.expiryDate = 'La fecha de vencimiento no puede ser anterior a la fecha actual.';
   }
   if (!input.fileName.trim()) {
     errors.fileName = 'Adjunta una imagen o PDF de tu documento.';
@@ -206,6 +214,8 @@ export function validateDriverLicense(input: {
   }
   if (!input.expiryDate) {
     errors.expiryDate = 'Indica la fecha de vencimiento de tu licencia.';
+  } else if (isPastExpiryDate(input.expiryDate)) {
+    errors.expiryDate = 'La fecha de vencimiento no puede ser anterior a la fecha actual.';
   }
   if (!input.fileName.trim()) {
     errors.fileName = 'Adjunta una foto legible de tu licencia.';
@@ -226,6 +236,8 @@ export function validateMedicalSelfie(input: {
   }
   if (!input.medicalExpiryDate) {
     errors.medicalExpiryDate = 'Indica la fecha de vencimiento.';
+  } else if (isPastExpiryDate(input.medicalExpiryDate)) {
+    errors.medicalExpiryDate = 'La fecha de vencimiento no puede ser anterior a la fecha actual.';
   }
   if (!input.selfieFileName.trim()) {
     errors.selfieFileName = 'Adjunta o captura una selfie sosteniendo tu documento.';

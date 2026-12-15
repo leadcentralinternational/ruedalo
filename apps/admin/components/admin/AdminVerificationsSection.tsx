@@ -38,6 +38,8 @@ export default function AdminVerificationsSection({
   >('todos');
   const [noteDraft, setNoteDraft] = useState('');
   const [noteError, setNoteError] = useState<string | null>(null);
+  const [docNotes, setDocNotes] = useState<Record<string, string>>({});
+  const [docNoteErrors, setDocNoteErrors] = useState<Record<string, string>>({});
   const [openingDocPath, setOpeningDocPath] = useState<string | null>(null);
 
   const handleOpenSignedDoc = async (bucket: string, storagePath: string) => {
@@ -83,25 +85,36 @@ export default function AdminVerificationsSection({
 
   const handleDocApprove = (docId: string) => {
     if (!activeItem) return;
+    const perDocNote = (docNotes[docId] ?? '').trim();
     onReviewDecision(
       activeItem.id,
       'verificado',
-      noteDraft.trim() || 'Documento aprobado por operaciones.',
+      perDocNote || 'Documento aprobado por operaciones.',
       docId
     );
-    setNoteError(null);
+    setDocNoteErrors((prev) => {
+      const next = { ...prev };
+      delete next[docId];
+      return next;
+    });
   };
 
   const handleDocReject = (docId: string) => {
     if (!activeItem) return;
-    if (noteDraft.trim().length < 8) {
-      setNoteError(
-        'Indica en la nota el motivo para pedir actualización de este documento (mínimo 8 caracteres).'
-      );
+    const perDocNote = (docNotes[docId] ?? '').trim();
+    if (perDocNote.length < 8) {
+      setDocNoteErrors((prev) => ({
+        ...prev,
+        [docId]: 'Indica el motivo para pedir actualización de este documento (mínimo 8 caracteres).',
+      }));
       return;
     }
-    onReviewDecision(activeItem.id, 'rechazado', noteDraft.trim(), docId);
-    setNoteError(null);
+    onReviewDecision(activeItem.id, 'rechazado', perDocNote, docId);
+    setDocNoteErrors((prev) => {
+      const next = { ...prev };
+      delete next[docId];
+      return next;
+    });
   };
 
   const handleApprove = () => {
@@ -329,6 +342,11 @@ export default function AdminVerificationsSection({
                                     ? 'Actualización pedida'
                                     : 'En revisión'}
                               </span>
+                              {doc.expiresAt && (
+                                <span className="text-[11px] text-[#64748B]">
+                                  Vence: {doc.expiresAt}
+                                </span>
+                              )}
                             </div>
                           </div>
                           <div className="flex items-center gap-2 min-w-0 max-w-full">
@@ -353,35 +371,61 @@ export default function AdminVerificationsSection({
                         </div>
 
                         {doc.id && (
-                          <div className="flex flex-wrap items-center gap-2">
-                            <button
-                              type="button"
-                              disabled={isDocApproved}
-                              onClick={() => handleDocApprove(doc.id!)}
-                              className={`min-h-[32px] px-3 py-1 rounded-md text-xs font-semibold inline-flex items-center gap-1 transition-colors ${
-                                isDocApproved
-                                  ? 'bg-[#E6F9FD] text-[#0086A8] cursor-default'
-                                  : 'bg-[#0F1E36] hover:bg-[#2B4C7E] text-white'
-                              }`}
-                            >
-                              <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
-                              <span>{isDocApproved ? 'Aprobado' : 'Aprobar'}</span>
-                            </button>
-                            <button
-                              type="button"
-                              disabled={isDocRejected}
-                              onClick={() => handleDocReject(doc.id!)}
-                              className={`min-h-[32px] px-3 py-1 rounded-md border text-xs font-semibold inline-flex items-center gap-1 transition-colors ${
-                                isDocRejected
-                                  ? 'border-[#FECACA] bg-[#FEF2F2] text-[#B91C1C] cursor-default'
-                                  : 'border-[#CBD5E1] bg-white hover:bg-[#FEF2F2] text-[#B91C1C]'
-                              }`}
-                            >
-                              <XCircle className="w-3.5 h-3.5" aria-hidden="true" />
-                              <span>
-                                {isDocRejected ? 'Actualización pedida' : 'Pedir actualización'}
-                              </span>
-                            </button>
+                          <div className="space-y-2">
+                            <input
+                              type="text"
+                              value={docNotes[doc.id] ?? doc.reviewerNote ?? ''}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setDocNotes((prev) => ({ ...prev, [doc.id!]: val }));
+                                if (docNoteErrors[doc.id!]) {
+                                  setDocNoteErrors((prev) => {
+                                    const next = { ...prev };
+                                    delete next[doc.id!];
+                                    return next;
+                                  });
+                                }
+                              }}
+                              placeholder={`Comentario u observación para ${doc.label}...`}
+                              className="w-full rounded-lg border border-[#CBD5E1] px-3 py-1.5 text-xs text-[#0F1E36] focus:outline-none focus:border-[#00B4D8]"
+                            />
+                            {docNoteErrors[doc.id] && (
+                              <p className="text-[11px] text-[#B91C1C]">
+                                {docNoteErrors[doc.id]}
+                              </p>
+                            )}
+                            <div className="flex flex-wrap items-center gap-2">
+                              <button
+                                type="button"
+                                disabled={isDocApproved || isDocRejected}
+                                onClick={() => handleDocApprove(doc.id!)}
+                                className={`min-h-[32px] px-3 py-1 rounded-md text-xs font-semibold inline-flex items-center gap-1 transition-colors ${
+                                  isDocApproved
+                                    ? 'bg-[#E6F9FD] text-[#0086A8] cursor-default'
+                                    : isDocRejected
+                                      ? 'bg-[#F1F5F9] text-[#94A3B8] cursor-not-allowed'
+                                      : 'bg-[#0F1E36] hover:bg-[#2B4C7E] text-white'
+                                }`}
+                              >
+                                <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+                                <span>{isDocApproved ? 'Aprobado' : 'Aprobar'}</span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isDocRejected}
+                                onClick={() => handleDocReject(doc.id!)}
+                                className={`min-h-[32px] px-3 py-1 rounded-md border text-xs font-semibold inline-flex items-center gap-1 transition-colors ${
+                                  isDocRejected
+                                    ? 'border-[#FECACA] bg-[#FEF2F2] text-[#B91C1C] cursor-default'
+                                    : 'border-[#CBD5E1] bg-white hover:bg-[#FEF2F2] text-[#B91C1C]'
+                                }`}
+                              >
+                                <XCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                                <span>
+                                  {isDocRejected ? 'Actualización pedida' : 'Pedir actualización'}
+                                </span>
+                              </button>
+                            </div>
                           </div>
                         )}
                       </li>
@@ -425,12 +469,14 @@ export default function AdminVerificationsSection({
                 <div className="flex flex-wrap items-center gap-2.5 pt-2">
                   <button
                     type="button"
-                    disabled={activeItem.status === 'verificado'}
+                    disabled={activeItem.status === 'verificado' || activeItem.status === 'rechazado'}
                     onClick={handleApprove}
                     className={`min-h-[40px] px-4 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
                       activeItem.status === 'verificado'
                         ? 'bg-[#E6F9FD] text-[#0086A8] cursor-default'
-                        : 'bg-[#0F1E36] hover:bg-[#2B4C7E] text-white'
+                        : activeItem.status === 'rechazado'
+                          ? 'bg-[#F1F5F9] text-[#94A3B8] cursor-not-allowed'
+                          : 'bg-[#0F1E36] hover:bg-[#2B4C7E] text-white'
                     }`}
                   >
                     <CheckCircle2 className="w-4 h-4" aria-hidden="true" />

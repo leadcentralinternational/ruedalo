@@ -90,6 +90,7 @@ export default function ProfilePageClient() {
     const supabase = createBrowserSupabaseClient();
 
     const loadDbProfileData = async () => {
+      await supabase.rpc('sync_expired_kyc_for_client', { p_client_id: user.id });
       const [profRes, docsRes, vehRes] = await Promise.all([
         supabase
           .from('clients')
