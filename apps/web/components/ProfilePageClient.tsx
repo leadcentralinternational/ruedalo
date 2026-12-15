@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { createBrowserSupabaseClient } from '@ruedalo/db';
+import { getDocTypeLabel } from '@ruedalo/types';
 import {
   LogOut,
   ShieldCheck,
@@ -35,6 +36,7 @@ interface DbKycDoc {
   doc_type: string;
   storage_path: string;
   status: string;
+  reviewer_note: string | null;
   created_at: string;
 }
 
@@ -99,7 +101,7 @@ export default function ProfilePageClient() {
           .maybeSingle(),
         supabase
           .from('kyc_documents')
-          .select('id, doc_type, storage_path, status, created_at')
+          .select('id, doc_type, storage_path, status, reviewer_note, created_at')
           .eq('user_id', user.id)
           .order('created_at', { ascending: false }),
         supabase
@@ -136,7 +138,26 @@ export default function ProfilePageClient() {
     acc[doc.doc_type] = doc.status;
     return acc;
   }, {});
+  const dbDocNotes = dbKycDocs.reduce<Record<string, string | null>>((acc, doc) => {
+    acc[doc.doc_type] = doc.reviewer_note ?? null;
+    return acc;
+  }, {});
   const pendingDbDocs = dbKycDocs.filter((d) => d.status === 'pending_review');
+  const rejectedDbDocs = dbKycDocs.filter((d) => d.status === 'rejected');
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const docParam = params.get('doc');
+    const hash = window.location.hash;
+    const targetId = docParam ? `doc-${docParam}` : hash.startsWith('#doc-') ? hash.slice(1) : null;
+    if (targetId) {
+      setActiveTab('identidad');
+      setTimeout(() => {
+        document.getElementById(targetId)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }, 250);
+    }
+  }, [dbKycDocs.length]);
 
   const identityProgress = computeIdentityProgress(identity);
 
@@ -295,7 +316,7 @@ export default function ProfilePageClient() {
                 {pendingDbDocs.map((doc) => (
                   <li key={doc.id} className="flex items-center gap-2 min-w-0">
                     <FileText className="w-3.5 h-3.5 text-[#2B4C7E] shrink-0" aria-hidden="true" />
-                    <span className="font-mono text-[#0F1E36] shrink-0">{doc.doc_type}</span>
+                    <span className="font-semibold text-[#0F1E36] shrink-0">{getDocTypeLabel(doc.doc_type)}</span>
                     <span className="truncate">· {doc.storage_path.split('/').pop()}</span>
                   </li>
                 ))}
@@ -303,9 +324,23 @@ export default function ProfilePageClient() {
             </div>
           )}
 
-          {dbKycStatus === 'rejected' && (
-            <div className="mt-6 rounded-xl border border-red-200 bg-red-50 p-4 text-xs text-red-700">
-              <strong>Validación observada:</strong> {dbKycReason ?? 'Por favor vuelve a subir tus documentos.'}
+          {(dbKycStatus === 'rejected' || rejectedDbDocs.length > 0) && (
+            <div className="mt-6 rounded-xl border border-red-200 bg-red-50 p-4 text-xs text-red-700 space-y-1.5">
+              <p className="font-bold text-red-800">
+                Documentos que requieren actualización:
+              </p>
+              {rejectedDbDocs.length > 0 ? (
+                <ul className="list-disc pl-4 space-y-1">
+                  {rejectedDbDocs.map((doc) => (
+                    <li key={doc.id}>
+                      <strong>{getDocTypeLabel(doc.doc_type)}:</strong>{' '}
+                      {doc.reviewer_note || dbKycReason || 'Por favor vuelve a subir este documento.'}
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p>{dbKycReason ?? 'Por favor vuelve a subir los documentos observados.'}</p>
+              )}
             </div>
           )}
 
@@ -386,6 +421,7 @@ export default function ProfilePageClient() {
                 identity={identity}
                 dbKycStatus={dbKycStatus}
                 dbDocStatuses={dbDocStatuses}
+                dbDocNotes={dbDocNotes}
                 onDocumentUploaded={() => setReloadTick((t) => t + 1)}
                 onVerifyPhone={verifyPhone}
                 onSubmitDocument={submitIdentityDocument}

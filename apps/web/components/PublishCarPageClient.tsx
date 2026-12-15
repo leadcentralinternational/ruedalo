@@ -87,7 +87,7 @@ export default function PublishCarPageClient() {
       .then(() =>
         supabase
           .from('clients')
-          .select('kyc_status, kyc_rejection_reason')
+          .select('kyc_status, kyc_rejection_reason, full_name, phone_whatsapp')
           .eq('id', user.id)
           .maybeSingle()
       )
@@ -95,6 +95,13 @@ export default function PublishCarPageClient() {
         if (!active) return;
         setKycStatus(data?.kyc_status ?? 'not_submitted');
         setKycReason(data?.kyc_rejection_reason ?? null);
+        const verifiedName = data?.full_name || user.fullName || '';
+        const verifiedPhone = data?.phone_whatsapp || user.phone || '';
+        setForm((prev) => ({
+          ...prev,
+          hostName: verifiedName || prev.hostName,
+          hostPhone: verifiedPhone || prev.hostPhone,
+        }));
       });
     return () => {
       active = false;
@@ -725,18 +732,19 @@ export default function PublishCarPageClient() {
                         htmlFor="host-name"
                         className="block text-xs font-medium text-[#0F1E36]"
                       >
-                        Nombre del propietario
+                        Nombre del propietario (verificado)
                       </label>
                       <input
                         id="host-name"
                         type="text"
+                        readOnly
                         value={form.hostName}
-                        onChange={(e) =>
-                          setForm({ ...form, hostName: e.target.value })
-                        }
-                        placeholder="Ej. María González"
-                        className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#2B4C7E]"
+                        placeholder="Nombre verificado en tu perfil"
+                        className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#64748B] bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg cursor-not-allowed focus:outline-none"
                       />
+                      <p className="mt-1 text-[11px] text-[#64748B]">
+                        Cargado automáticamente desde tu perfil verificado.
+                      </p>
                       {errors.hostName && (
                         <p role="alert" className="mt-1 text-xs text-red-700">
                           {errors.hostName}
@@ -749,18 +757,19 @@ export default function PublishCarPageClient() {
                         htmlFor="host-phone"
                         className="block text-xs font-medium text-[#0F1E36]"
                       >
-                        Teléfono / WhatsApp
+                        Teléfono / WhatsApp (verificado)
                       </label>
                       <input
                         id="host-phone"
                         type="tel"
+                        readOnly
                         value={form.hostPhone}
-                        onChange={(e) =>
-                          setForm({ ...form, hostPhone: e.target.value })
-                        }
-                        placeholder="+58 414 555 8899"
-                        className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#2B4C7E]"
+                        placeholder="Teléfono verificado en tu perfil"
+                        className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#64748B] bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg cursor-not-allowed focus:outline-none"
                       />
+                      <p className="mt-1 text-[11px] text-[#64748B]">
+                        Solo puedes publicar vehículos a tu nombre y teléfono validado.
+                      </p>
                       {errors.hostPhone && (
                         <p role="alert" className="mt-1 text-xs text-red-700">
                           {errors.hostPhone}
