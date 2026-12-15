@@ -28,6 +28,9 @@ import {
 
 interface IdentityVerificationSectionProps {
   identity: IdentityVerificationState;
+  dbKycStatus?: string;
+  dbDocStatuses?: Record<string, string>;
+  onDocumentUploaded?: () => void;
   onVerifyPhone: (phone: string) => void;
   onSubmitDocument: (payload: Omit<IdentityDocumentStep, 'status' | 'updatedAt'>) => void;
   onSubmitLicense: (payload: Omit<DriverLicenseStep, 'status' | 'updatedAt'>) => void;
@@ -63,12 +66,36 @@ function StatusIndicator({ status }: { status: VerificationStatus }) {
 
 export default function IdentityVerificationSection({
   identity,
+  dbKycStatus,
+  dbDocStatuses,
+  onDocumentUploaded,
   onVerifyPhone,
   onSubmitDocument,
   onSubmitLicense,
   onSubmitMedicalSelfie,
 }: IdentityVerificationSectionProps) {
   const progress = computeIdentityProgress(identity);
+  const [submittingStep, setSubmittingStep] = useState<'document' | 'license' | 'selfie' | null>(null);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  const resolveStepStatus = (
+    docTypeKey: string,
+    localStatus: VerificationStatus
+  ): VerificationStatus => {
+    if (dbKycStatus === 'approved') return 'verificado';
+    const dbStatus = dbDocStatuses?.[docTypeKey];
+    if (dbStatus === 'approved') return 'verificado';
+    if (dbStatus === 'rejected') return 'pendiente';
+    if (dbStatus === 'pending_review') return 'en_revision';
+    return localStatus;
+  };
+
+  const docStatus = resolveStepStatus('id_front', identity.document.status);
+  const licStatus = resolveStepStatus('license_front', identity.license.status);
+  const selfieStatus = resolveStepStatus('selfie_with_id', identity.medicalSelfie.status);
+  const isDocRejected = dbDocStatuses?.['id_front'] === 'rejected';
+  const isLicRejected = dbDocStatuses?.['license_front'] === 'rejected';
+  const isSelfieRejected = dbDocStatuses?.['selfie_with_id'] === 'rejected';
 
   // 1. Phone OTP state
   const [phoneInput, setPhoneInput] = useState(
@@ -149,6 +176,7 @@ export default function IdentityVerificationSection({
       return;
     }
     setDocErrors({});
+    setSubmittingStep('document');
     try {
       const supabase = createBrowserSupabaseClient();
       const { data } = await supabase.auth.getUser();
@@ -168,6 +196,8 @@ export default function IdentityVerificationSection({
       }
     } catch {
       // Mantiene flujo local si aún no hay sesión real
+    } finally {
+      setSubmittingStep(null);
     }
     onSubmitDocument({
       docType,
@@ -175,6 +205,8 @@ export default function IdentityVerificationSection({
       expiryDate: docExpiry,
       fileName: docFile,
     });
+    onDocumentUploaded?.();
+    setToastMessage('¡Documento de identidad enviado con éxito! Quedó en espera de validación.');
   };
 
   const handleLicenseSubmit = async (e: React.FormEvent) => {
@@ -189,6 +221,7 @@ export default function IdentityVerificationSection({
       return;
     }
     setLicErrors({});
+    setSubmittingStep('license');
     try {
       const supabase = createBrowserSupabaseClient();
       const { data } = await supabase.auth.getUser();
@@ -209,6 +242,8 @@ export default function IdentityVerificationSection({
       }
     } catch {
       // Mantiene flujo local si aún no hay sesión real
+    } finally {
+      setSubmittingStep(null);
     }
     onSubmitLicense({
       licenseNumber: licNumber.trim(),
@@ -216,6 +251,8 @@ export default function IdentityVerificationSection({
       expiryDate: licExpiry,
       fileName: licFile,
     });
+    onDocumentUploaded?.();
+    setToastMessage('¡Licencia de conducir enviada con éxito! Quedó en espera de validación.');
   };
 
   const handleMedicalSubmit = async (e: React.FormEvent) => {
@@ -229,6 +266,7 @@ export default function IdentityVerificationSection({
       setMedErrors(errs);
       return;
     }
+    setSubmittingStep('selfie');
     try {
       const supabase = createBrowserSupabaseClient();
       const { data } = await supabase.auth.getUser();
@@ -241,6 +279,8 @@ export default function IdentityVerificationSection({
       }
     } catch {
       // Mantiene flujo local si aún no hay sesión real
+    } finally {
+      setSubmittingStep(null);
     }
     setMedErrors({});
     onSubmitMedicalSelfie({
@@ -248,10 +288,29 @@ export default function IdentityVerificationSection({
       medicalExpiryDate: medExpiry,
       selfieFileName: selfieFile,
     });
+    onDocumentUploaded?.();
+    setToastMessage('¡Selfie y certificado enviados con éxito! Quedaron en espera de validación.');
   };
 
   return (
     <div className="space-y-8">
+      {toastMessage && (
+        <div
+          role="status"
+          className="fixed bottom-5 right-5 z-50 max-w-sm rounded-xl border border-[#00B4D8]/40 bg-[#0F1E36] text-white px-4 py-3 shadow-lg flex items-start gap-3"
+        >
+          <CheckCircle2 className="w-5 h-5 text-[#00B4D8] shrink-0 mt-0.5" aria-hidden="true" />
+          <div className="text-xs leading-relaxed flex-1">{toastMessage}</div>
+          <button
+            type="button"
+            onClick={() => setToastMessage(null)}
+            className="text-white/70 hover:text-white text-xs font-bold"
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
       {/* Progress summary bar */}
       <div className="rounded-2xl bg-[#F8FAFC] border border-[#E2E8F0] p-5 sm:p-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -268,8 +327,9 @@ export default function IdentityVerificationSection({
             data-testid="identity-progress"
             className="text-sm font-display font-bold text-[#0F1E36] tabular-nums shrink-0"
           >
-            {progress.completed} de {progress.total} completados (
-            {progress.percent}%)
+            {dbKycStatus === 'approved'
+              ? `${progress.total} de ${progress.total} aprobados (100%)`
+              : `${progress.completed} de ${progress.total} enviados (${progress.percent}%)`}
           </div>
         </div>
         <div
@@ -393,7 +453,7 @@ export default function IdentityVerificationSection({
               </p>
             </div>
           </div>
-          <StatusIndicator status={identity.document.status} />
+          <StatusIndicator status={docStatus} />
         </div>
 
         <form onSubmit={handleDocSubmit} noValidate className="mt-5 space-y-4">
@@ -495,9 +555,28 @@ export default function IdentityVerificationSection({
 
             <button
               type="submit"
-              className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[#0F1E36] hover:bg-[#2B4C7E] text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
+              disabled={
+                submittingStep === 'document' ||
+                docStatus === 'en_revision' ||
+                docStatus === 'verificado'
+              }
+              className={`min-h-[44px] px-5 py-2.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                docStatus === 'verificado'
+                  ? 'bg-[#E6F9FD] text-[#0086A8] cursor-default'
+                  : docStatus === 'en_revision' || submittingStep === 'document'
+                    ? 'bg-[#E2E8F0] text-[#64748B] cursor-not-allowed'
+                    : 'bg-[#0F1E36] hover:bg-[#2B4C7E] text-white'
+              }`}
             >
-              Enviar documento a validación
+              {submittingStep === 'document'
+                ? 'Enviando...'
+                : docStatus === 'verificado'
+                  ? 'Aprobado'
+                  : docStatus === 'en_revision'
+                    ? 'Enviado — En revisión'
+                    : isDocRejected
+                      ? 'Reenviar documento a validación'
+                      : 'Enviar documento a validación'}
             </button>
           </div>
         </form>
@@ -519,7 +598,7 @@ export default function IdentityVerificationSection({
               </p>
             </div>
           </div>
-          <StatusIndicator status={identity.license.status} />
+          <StatusIndicator status={licStatus} />
         </div>
 
         <form
@@ -627,9 +706,28 @@ export default function IdentityVerificationSection({
 
             <button
               type="submit"
-              className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[#0F1E36] hover:bg-[#2B4C7E] text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
+              disabled={
+                submittingStep === 'license' ||
+                licStatus === 'en_revision' ||
+                licStatus === 'verificado'
+              }
+              className={`min-h-[44px] px-5 py-2.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                licStatus === 'verificado'
+                  ? 'bg-[#E6F9FD] text-[#0086A8] cursor-default'
+                  : licStatus === 'en_revision' || submittingStep === 'license'
+                    ? 'bg-[#E2E8F0] text-[#64748B] cursor-not-allowed'
+                    : 'bg-[#0F1E36] hover:bg-[#2B4C7E] text-white'
+              }`}
             >
-              Enviar licencia a validación
+              {submittingStep === 'license'
+                ? 'Enviando...'
+                : licStatus === 'verificado'
+                  ? 'Aprobado'
+                  : licStatus === 'en_revision'
+                    ? 'Enviado — En revisión'
+                    : isLicRejected
+                      ? 'Reenviar licencia a validación'
+                      : 'Enviar licencia a validación'}
             </button>
           </div>
         </form>
@@ -652,7 +750,7 @@ export default function IdentityVerificationSection({
               </p>
             </div>
           </div>
-          <StatusIndicator status={identity.medicalSelfie.status} />
+          <StatusIndicator status={selfieStatus} />
         </div>
 
         <form
@@ -741,9 +839,28 @@ export default function IdentityVerificationSection({
 
             <button
               type="submit"
-              className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[#0F1E36] hover:bg-[#2B4C7E] text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
+              disabled={
+                submittingStep === 'selfie' ||
+                selfieStatus === 'en_revision' ||
+                selfieStatus === 'verificado'
+              }
+              className={`min-h-[44px] px-5 py-2.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                selfieStatus === 'verificado'
+                  ? 'bg-[#E6F9FD] text-[#0086A8] cursor-default'
+                  : selfieStatus === 'en_revision' || submittingStep === 'selfie'
+                    ? 'bg-[#E2E8F0] text-[#64748B] cursor-not-allowed'
+                    : 'bg-[#0F1E36] hover:bg-[#2B4C7E] text-white'
+              }`}
             >
-              Enviar selfie y certificado
+              {submittingStep === 'selfie'
+                ? 'Enviando...'
+                : selfieStatus === 'verificado'
+                  ? 'Aprobado'
+                  : selfieStatus === 'en_revision'
+                    ? 'Enviado — En revisión'
+                    : isSelfieRejected
+                      ? 'Reenviar selfie y certificado'
+                      : 'Enviar selfie y certificado'}
             </button>
           </div>
         </form>

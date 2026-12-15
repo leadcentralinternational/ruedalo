@@ -82,6 +82,7 @@ export default function ProfilePageClient() {
   const [dbKycReason, setDbKycReason] = useState<string | null>(null);
   const [dbKycDocs, setDbKycDocs] = useState<DbKycDoc[]>([]);
   const [myVehicles, setMyVehicles] = useState<DbMyVehicle[]>([]);
+  const [reloadTick, setReloadTick] = useState(0);
 
   useEffect(() => {
     if (!user?.id) return;
@@ -112,7 +113,15 @@ export default function ProfilePageClient() {
         setDbKycStatus(profRes.data.kyc_status ?? 'not_submitted');
         setDbKycReason(profRes.data.kyc_rejection_reason ?? null);
       }
-      if (docsRes.data) setDbKycDocs(docsRes.data as DbKycDoc[]);
+      if (docsRes.data) {
+        const deduped = new Map<string, DbKycDoc>();
+        for (const doc of docsRes.data as DbKycDoc[]) {
+          if (!deduped.has(doc.doc_type)) {
+            deduped.set(doc.doc_type, doc);
+          }
+        }
+        setDbKycDocs(Array.from(deduped.values()));
+      }
       if (vehRes.data) setMyVehicles(vehRes.data as DbMyVehicle[]);
     };
 
@@ -120,7 +129,13 @@ export default function ProfilePageClient() {
     return () => {
       active = false;
     };
-  }, [user?.id]);
+  }, [user?.id, reloadTick]);
+
+  const dbDocStatuses = dbKycDocs.reduce<Record<string, string>>((acc, doc) => {
+    acc[doc.doc_type] = doc.status;
+    return acc;
+  }, {});
+  const pendingDbDocs = dbKycDocs.filter((d) => d.status === 'pending_review');
 
   const identityProgress = computeIdentityProgress(identity);
 
@@ -228,7 +243,14 @@ export default function ProfilePageClient() {
                   <span>Acceso con {getProviderLabel(user.provider)}</span>
                   <span aria-hidden="true">·</span>
                   <span>
-                    Identidad: {getStatusLabel(identityProgress.overallStatus)}
+                    Identidad:{' '}
+                    {dbKycStatus === 'approved'
+                      ? 'Verificado'
+                      : dbKycStatus === 'rejected'
+                        ? 'Requiere corrección'
+                        : dbKycStatus === 'pending_review'
+                          ? 'En revisión (< 24 h)'
+                          : getStatusLabel(identityProgress.overallStatus)}
                   </span>
                 </p>
               </div>
@@ -262,24 +284,21 @@ export default function ProfilePageClient() {
             </div>
           )}
 
-          {dbKycStatus === 'pending_review' && (
+          {dbKycStatus === 'pending_review' && pendingDbDocs.length > 0 && (
             <div className="mt-6 rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] p-4 space-y-2">
               <div className="flex items-center gap-2 text-sm font-semibold text-[#2B4C7E]">
                 <Clock className="w-4 h-4 shrink-0" aria-hidden="true" />
                 <span>Archivos en espera de validación por un administrador</span>
               </div>
-              {dbKycDocs.length > 0 && (
-                <ul className="space-y-1 text-xs text-[#64748B]">
-                  {dbKycDocs.map((doc) => (
-                    <li key={doc.id} className="flex items-center gap-2">
-                      <FileText className="w-3.5 h-3.5 text-[#2B4C7E]" aria-hidden="true" />
-                      <span className="font-mono text-[#0F1E36]">{doc.doc_type}</span>
-                      <span>· {doc.storage_path.split('/').pop()}</span>
-                      <span>({doc.status})</span>
-                    </li>
-                  ))}
-                </ul>
-              )}
+              <ul className="space-y-1 text-xs text-[#64748B]">
+                {pendingDbDocs.map((doc) => (
+                  <li key={doc.id} className="flex items-center gap-2 min-w-0">
+                    <FileText className="w-3.5 h-3.5 text-[#2B4C7E] shrink-0" aria-hidden="true" />
+                    <span className="font-mono text-[#0F1E36] shrink-0">{doc.doc_type}</span>
+                    <span className="truncate">· {doc.storage_path.split('/').pop()}</span>
+                  </li>
+                ))}
+              </ul>
             </div>
           )}
 
@@ -364,6 +383,9 @@ export default function ProfilePageClient() {
             {activeTab === 'identidad' && (
               <IdentityVerificationSection
                 identity={identity}
+                dbKycStatus={dbKycStatus}
+                dbDocStatuses={dbDocStatuses}
+                onDocumentUploaded={() => setReloadTick((t) => t + 1)}
                 onVerifyPhone={verifyPhone}
                 onSubmitDocument={submitIdentityDocument}
                 onSubmitLicense={submitDriverLicense}
