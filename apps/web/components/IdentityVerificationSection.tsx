@@ -75,6 +75,7 @@ export default function IdentityVerificationSection({
   onSubmitMedicalSelfie,
 }: IdentityVerificationSectionProps) {
   const progress = computeIdentityProgress(identity);
+  const todayISO = new Date().toISOString().slice(0, 10);
   const [submittingStep, setSubmittingStep] = useState<'document' | 'license' | 'selfie' | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
@@ -185,12 +186,14 @@ export default function IdentityVerificationSection({
           userId: data.user.id,
           docType: 'id_front',
           file: docRawFile,
+          expiresAt: docExpiry,
         });
         await supabase
           .from('clients')
           .update({
             national_id_type: docType === 'Pasaporte' ? 'P' : 'V',
             national_id_number: docNumber.trim(),
+            national_id_expires_at: docExpiry || null,
           })
           .eq('id', data.user.id);
       }
@@ -230,6 +233,7 @@ export default function IdentityVerificationSection({
           userId: data.user.id,
           docType: 'license_front',
           file: licRawFile,
+          expiresAt: licExpiry,
         });
         await supabase
           .from('clients')
@@ -275,7 +279,14 @@ export default function IdentityVerificationSection({
           userId: data.user.id,
           docType: 'selfie_with_id',
           file: selfieRawFile,
+          expiresAt: medExpiry,
         });
+        await supabase
+          .from('clients')
+          .update({
+            medical_cert_expires_at: medExpiry || null,
+          })
+          .eq('id', data.user.id);
       }
     } catch {
       // Mantiene flujo local si aún no hay sesión real
@@ -510,6 +521,7 @@ export default function IdentityVerificationSection({
               <input
                 id="id-doc-expiry"
                 type="date"
+                min={todayISO}
                 value={docExpiry}
                 onChange={(e) => setDocExpiry(e.target.value)}
                 className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] border border-[#CBD5E1] rounded-lg tabular-nums focus:outline-none focus:border-[#2B4C7E]"
@@ -661,6 +673,7 @@ export default function IdentityVerificationSection({
               <input
                 id="lic-expiry"
                 type="date"
+                min={todayISO}
                 value={licExpiry}
                 onChange={(e) => setLicExpiry(e.target.value)}
                 className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] border border-[#CBD5E1] rounded-lg tabular-nums focus:outline-none focus:border-[#2B4C7E]"
@@ -791,6 +804,7 @@ export default function IdentityVerificationSection({
               <input
                 id="med-expiry"
                 type="date"
+                min={todayISO}
                 value={medExpiry}
                 onChange={(e) => setMedExpiry(e.target.value)}
                 className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] border border-[#CBD5E1] rounded-lg tabular-nums focus:outline-none focus:border-[#2B4C7E]"

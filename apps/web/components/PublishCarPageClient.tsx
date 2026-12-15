@@ -82,11 +82,15 @@ export default function PublishCarPageClient() {
     }
     let active = true;
     const supabase = createBrowserSupabaseClient();
-    supabase
-      .from('clients')
-      .select('kyc_status, kyc_rejection_reason')
-      .eq('id', user.id)
-      .maybeSingle()
+    void supabase
+      .rpc('sync_expired_kyc_for_client', { p_client_id: user.id })
+      .then(() =>
+        supabase
+          .from('clients')
+          .select('kyc_status, kyc_rejection_reason')
+          .eq('id', user.id)
+          .maybeSingle()
+      )
       .then(({ data }) => {
         if (!active) return;
         setKycStatus(data?.kyc_status ?? 'not_submitted');
