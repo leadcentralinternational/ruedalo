@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
 import { createAdminServiceClient, createServerSupabaseClient } from '@ruedalo/db';
+import { getDocTypeLabel } from '@ruedalo/types';
 import type {
   AdminBooking,
   AdminDecisionStatus,
@@ -177,7 +178,7 @@ export async function GET() {
           reviewerNote: p.kyc_rejection_reason ?? undefined,
           checklist: docs.map((d) => ({
             id: d.id,
-            label: d.doc_type,
+            label: getDocTypeLabel(d.doc_type),
             value: d.status,
             docStatus: d.status,
             reviewerNote: (d as { reviewer_note?: string | null }).reviewer_note ?? undefined,
@@ -223,7 +224,7 @@ export async function GET() {
         reviewerNote: v.kyv_rejection_reason ?? undefined,
         checklist: docs.map((d) => ({
           id: d.id,
-          label: d.doc_type,
+          label: getDocTypeLabel(d.doc_type),
           value: d.status,
           docStatus: d.status,
           reviewerNote: (d as { reviewer_note?: string | null }).reviewer_note ?? undefined,

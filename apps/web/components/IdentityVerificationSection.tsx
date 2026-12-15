@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { createBrowserSupabaseClient } from '@ruedalo/db';
 import { uploadPrivateKycDocument } from '@/lib/storage-client';
 import {
@@ -30,6 +30,7 @@ interface IdentityVerificationSectionProps {
   identity: IdentityVerificationState;
   dbKycStatus?: string;
   dbDocStatuses?: Record<string, string>;
+  dbDocNotes?: Record<string, string | null>;
   onDocumentUploaded?: () => void;
   onVerifyPhone: (phone: string) => void;
   onSubmitDocument: (payload: Omit<IdentityDocumentStep, 'status' | 'updatedAt'>) => void;
@@ -68,6 +69,7 @@ export default function IdentityVerificationSection({
   identity,
   dbKycStatus,
   dbDocStatuses,
+  dbDocNotes,
   onDocumentUploaded,
   onVerifyPhone,
   onSubmitDocument,
@@ -138,6 +140,25 @@ export default function IdentityVerificationSection({
   );
   const [selfieRawFile, setSelfieRawFile] = useState<File | null>(null);
   const [medErrors, setMedErrors] = useState<Record<string, string>>({});
+
+  // Si el administrador solicitó actualización de un documento, limpiar el archivo anterior para obligar a cargar uno nuevo
+  useEffect(() => {
+    if (isDocRejected && !docRawFile && docFile) {
+      setDocFile('');
+    }
+  }, [isDocRejected, docRawFile, docFile]);
+
+  useEffect(() => {
+    if (isLicRejected && !licRawFile && licFile) {
+      setLicFile('');
+    }
+  }, [isLicRejected, licRawFile, licFile]);
+
+  useEffect(() => {
+    if (isSelfieRejected && !selfieRawFile && selfieFile) {
+      setSelfieFile('');
+    }
+  }, [isSelfieRejected, selfieRawFile, selfieFile]);
 
   const handleSendOtp = () => {
     const digits = phoneInput.replace(/\D/g, '');
@@ -449,7 +470,7 @@ export default function IdentityVerificationSection({
       </section>
 
       {/* Method 2: ID / Passport */}
-      <section className="rounded-2xl border border-[#E2E8F0] bg-white p-6">
+      <section id="doc-id_front" className="rounded-2xl border border-[#E2E8F0] bg-white p-6 scroll-mt-24">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-[#E2E8F0]">
           <div className="flex items-center gap-3">
             <div className="w-9 h-9 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] flex items-center justify-center text-[#2B4C7E] shrink-0">
@@ -468,6 +489,12 @@ export default function IdentityVerificationSection({
         </div>
 
         <form onSubmit={handleDocSubmit} noValidate className="mt-5 space-y-4">
+          {isDocRejected && (
+            <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-700">
+              <strong>Corrección solicitada por administración:</strong>{' '}
+              {dbDocNotes?.['id_front'] || 'Por favor adjunta una nueva foto nítida de tu documento.'}
+            </div>
+          )}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div>
               <label
@@ -595,7 +622,7 @@ export default function IdentityVerificationSection({
       </section>
 
       {/* Method 3: Driver's License */}
-      <section className="rounded-2xl border border-[#E2E8F0] bg-white p-6">
+      <section id="doc-license_front" className="rounded-2xl border border-[#E2E8F0] bg-white p-6 scroll-mt-24">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-[#E2E8F0]">
           <div className="flex items-center gap-3">
             <div className="w-9 h-9 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] flex items-center justify-center text-[#2B4C7E] shrink-0">
@@ -618,6 +645,12 @@ export default function IdentityVerificationSection({
           noValidate
           className="mt-5 space-y-4"
         >
+          {isLicRejected && (
+            <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-700">
+              <strong>Corrección solicitada por administración:</strong>{' '}
+              {dbDocNotes?.['license_front'] || 'Por favor adjunta una nueva foto legible de tu licencia.'}
+            </div>
+          )}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div>
               <label
@@ -747,7 +780,7 @@ export default function IdentityVerificationSection({
       </section>
 
       {/* Method 4: Medical Certificate + Biometric Selfie */}
-      <section className="rounded-2xl border border-[#E2E8F0] bg-white p-6">
+      <section id="doc-selfie_with_id" className="rounded-2xl border border-[#E2E8F0] bg-white p-6 scroll-mt-24">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-[#E2E8F0]">
           <div className="flex items-center gap-3">
             <div className="w-9 h-9 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] flex items-center justify-center text-[#2B4C7E] shrink-0">
@@ -771,6 +804,12 @@ export default function IdentityVerificationSection({
           noValidate
           className="mt-5 space-y-4"
         >
+          {isSelfieRejected && (
+            <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-700">
+              <strong>Corrección solicitada por administración:</strong>{' '}
+              {dbDocNotes?.['selfie_with_id'] || 'Por favor adjunta una nueva selfie y certificado médico vial.'}
+            </div>
+          )}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label
