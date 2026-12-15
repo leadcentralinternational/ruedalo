@@ -97,18 +97,23 @@ export default function VehicleBookingModal({
     setDriverPhone((prev) => prev || user.phone);
     let active = true;
     const supabase = createBrowserSupabaseClient();
-    Promise.all([
-      supabase
-        .from('clients')
-        .select('kyc_status')
-        .eq('id', user.id)
-        .maybeSingle(),
-      supabase
-        .from('payment_methods')
-        .select('id, name, fields_json')
-        .eq('is_active', true)
-        .order('created_at', { ascending: true }),
-    ]).then(([profRes, methodsRes]) => {
+    void supabase
+      .rpc('sync_expired_kyc_for_client', { p_client_id: user.id })
+      .then(() =>
+        Promise.all([
+          supabase
+            .from('clients')
+            .select('kyc_status')
+            .eq('id', user.id)
+            .maybeSingle(),
+          supabase
+            .from('payment_methods')
+            .select('id, name, fields_json')
+            .eq('is_active', true)
+            .order('created_at', { ascending: true }),
+        ])
+      )
+      .then(([profRes, methodsRes]) => {
       if (!active) return;
       setKycStatus(profRes.data?.kyc_status ?? 'not_submitted');
       const methods = (methodsRes.data ?? []) as {

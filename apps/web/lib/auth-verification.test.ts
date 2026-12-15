@@ -57,6 +57,13 @@ test('identity verification validators require numbers, expiry, and files', () =
   assert.ok(docBad.expiryDate);
   assert.ok(docBad.fileName);
 
+  const docPast = validateIdentityDocument({
+    docNumber: '18894231',
+    expiryDate: '1988-10-29',
+    fileName: 'cedula.pdf',
+  });
+  assert.ok(docPast.expiryDate);
+
   const licOk = validateDriverLicense({
     licenseNumber: 'V-19482711',
     expiryDate: '2029-05-01',
