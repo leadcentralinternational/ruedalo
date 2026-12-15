@@ -513,26 +513,45 @@ export default function AdminVerificationsSection({
                     </div>
 
                     {priceDecisionMode === 'counter_offer' && (
-                      <div className="pt-1">
-                        <label
-                          htmlFor="kyv-daily-rate"
-                          className="block text-[11px] font-semibold text-[#0F1E36]"
-                        >
-                          Nueva tarifa contraoferta (USD / 24h)
-                        </label>
-                        <input
-                          id="kyv-daily-rate"
-                          type="number"
-                          min={10}
-                          max={1000}
-                          value={dailyRateDraft}
-                          onChange={(e) => {
-                            setDailyRateDraft(e.target.value);
-                            if (dailyRateError) setDailyRateError(null);
+                      <div className="pt-1 flex flex-wrap items-end gap-2">
+                        <div>
+                          <label
+                            htmlFor="kyv-daily-rate"
+                            className="block text-[11px] font-semibold text-[#0F1E36]"
+                          >
+                            Nueva tarifa contraoferta (USD / 24h)
+                          </label>
+                          <input
+                            id="kyv-daily-rate"
+                            type="number"
+                            min={10}
+                            max={1000}
+                            value={dailyRateDraft}
+                            onChange={(e) => {
+                              setDailyRateDraft(e.target.value);
+                              if (dailyRateError) setDailyRateError(null);
+                            }}
+                            placeholder="Ej. 65"
+                            className="mt-1 w-44 min-h-[38px] rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-sm font-semibold text-[#0F1E36] focus:outline-none focus:border-[#00B4D8]"
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const rateCheck = resolveVehicleRatePayload();
+                            if (!rateCheck.ok || !rateCheck.counterOfferUsd) return;
+                            onReviewDecision(
+                              activeItem.id,
+                              'verificado',
+                              noteDraft.trim() || `Contraoferta de tarifa: $${rateCheck.counterOfferUsd}/24h`,
+                              undefined,
+                              rateCheck.counterOfferUsd
+                            );
                           }}
-                          placeholder="Ej. 65"
-                          className="mt-1 w-full sm:w-48 min-h-[38px] rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-sm font-semibold text-[#0F1E36] focus:outline-none focus:border-[#00B4D8]"
-                        />
+                          className="min-h-[38px] px-4 py-1.5 rounded-lg bg-[#00B4D8] hover:bg-[#00A2C4] text-[#0F1E36] text-xs font-semibold transition-colors"
+                        >
+                          Enviar contraoferta
+                        </button>
                       </div>
                     )}
 
