@@ -19,7 +19,8 @@ interface AdminVerificationsSectionProps {
   onReviewDecision: (
     itemId: string,
     decision: Extract<AdminDecisionStatus, 'verificado' | 'rechazado'>,
-    reviewerNote: string
+    reviewerNote: string,
+    documentId?: string
   ) => void;
 }
 
@@ -77,6 +78,29 @@ export default function AdminVerificationsSection({
   const handleSelectItem = (item: KycReviewItem) => {
     onSelectItemId(item.id);
     setNoteDraft(item.reviewerNote ?? '');
+    setNoteError(null);
+  };
+
+  const handleDocApprove = (docId: string) => {
+    if (!activeItem) return;
+    onReviewDecision(
+      activeItem.id,
+      'verificado',
+      noteDraft.trim() || 'Documento aprobado por operaciones.',
+      docId
+    );
+    setNoteError(null);
+  };
+
+  const handleDocReject = (docId: string) => {
+    if (!activeItem) return;
+    if (noteDraft.trim().length < 8) {
+      setNoteError(
+        'Indica en la nota el motivo para pedir actualización de este documento (mínimo 8 caracteres).'
+      );
+      return;
+    }
+    onReviewDecision(activeItem.id, 'rechazado', noteDraft.trim(), docId);
     setNoteError(null);
   };
 
@@ -273,38 +297,96 @@ export default function AdminVerificationsSection({
                 <h3 className="text-xs font-semibold text-[#64748B]">
                   Recaudos y archivos adjuntos
                 </h3>
-                <ul className="divide-y divide-[#E2E8F0] border border-[#E2E8F0] rounded-xl">
-                  {activeItem.checklist.map((doc) => (
-                    <li
-                      key={doc.label}
-                      className="px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
-                    >
-                      <div>
-                        <p className="text-sm font-semibold text-[#0F1E36]">
-                          {doc.label}
-                        </p>
-                        <p className="text-xs text-[#64748B] mt-0.5">
-                          {doc.value}
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-2 shrink-0">
-                        <span className="inline-flex items-center gap-1.5 text-xs font-mono text-[#2B4C7E]">
-                          <FileText className="w-3.5 h-3.5" aria-hidden="true" />
-                          <span>{doc.fileName}</span>
-                        </span>
-                        {doc.bucket && doc.storagePath && (
-                          <button
-                            type="button"
-                            disabled={openingDocPath === doc.storagePath}
-                            onClick={() => handleOpenSignedDoc(doc.bucket!, doc.storagePath!)}
-                            className="px-2.5 py-1 rounded-md border border-[#CBD5E1] bg-white hover:bg-[#F8FAFC] text-xs font-semibold text-[#0F1E36]"
-                          >
-                            {openingDocPath === doc.storagePath ? 'Abriendo...' : 'Ver (60s)'}
-                          </button>
+                <ul className="divide-y divide-[#E2E8F0] border border-[#E2E8F0] rounded-xl overflow-hidden">
+                  {activeItem.checklist.map((doc) => {
+                    const docState = doc.docStatus ?? doc.value;
+                    const isDocApproved = docState === 'approved';
+                    const isDocRejected = docState === 'rejected';
+
+                    return (
+                      <li
+                        key={doc.id ?? doc.label}
+                        className="px-4 py-3.5 space-y-2.5"
+                      >
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <p className="text-sm font-semibold text-[#0F1E36]">
+                                {doc.label}
+                              </p>
+                              <span
+                                className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                                  isDocApproved
+                                    ? 'bg-[#E6F9FD] text-[#0086A8]'
+                                    : isDocRejected
+                                      ? 'bg-[#FEF2F2] text-[#B91C1C]'
+                                      : 'bg-[#F1F5F9] text-[#475569]'
+                                }`}
+                              >
+                                {isDocApproved
+                                  ? 'Aprobado'
+                                  : isDocRejected
+                                    ? 'Actualización pedida'
+                                    : 'En revisión'}
+                              </span>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-2 min-w-0 max-w-full">
+                            <span
+                              title={doc.fileName}
+                              className="inline-flex items-center gap-1.5 text-xs font-mono text-[#2B4C7E] min-w-0 flex-1"
+                            >
+                              <FileText className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                              <span className="truncate">{doc.fileName}</span>
+                            </span>
+                            {doc.bucket && doc.storagePath && (
+                              <button
+                                type="button"
+                                disabled={openingDocPath === doc.storagePath}
+                                onClick={() => handleOpenSignedDoc(doc.bucket!, doc.storagePath!)}
+                                className="px-2.5 py-1 rounded-md border border-[#CBD5E1] bg-white hover:bg-[#F8FAFC] text-xs font-semibold text-[#0F1E36] shrink-0 whitespace-nowrap"
+                              >
+                                {openingDocPath === doc.storagePath ? 'Abriendo...' : 'Ver (60s)'}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        {doc.id && (
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={isDocApproved}
+                              onClick={() => handleDocApprove(doc.id!)}
+                              className={`min-h-[32px] px-3 py-1 rounded-md text-xs font-semibold inline-flex items-center gap-1 transition-colors ${
+                                isDocApproved
+                                  ? 'bg-[#E6F9FD] text-[#0086A8] cursor-default'
+                                  : 'bg-[#0F1E36] hover:bg-[#2B4C7E] text-white'
+                              }`}
+                            >
+                              <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span>{isDocApproved ? 'Aprobado' : 'Aprobar'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isDocRejected}
+                              onClick={() => handleDocReject(doc.id!)}
+                              className={`min-h-[32px] px-3 py-1 rounded-md border text-xs font-semibold inline-flex items-center gap-1 transition-colors ${
+                                isDocRejected
+                                  ? 'border-[#FECACA] bg-[#FEF2F2] text-[#B91C1C] cursor-default'
+                                  : 'border-[#CBD5E1] bg-white hover:bg-[#FEF2F2] text-[#B91C1C]'
+                              }`}
+                            >
+                              <XCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span>
+                                {isDocRejected ? 'Actualización pedida' : 'Pedir actualización'}
+                              </span>
+                            </button>
+                          </div>
                         )}
-                      </div>
-                    </li>
-                  ))}
+                      </li>
+                    );
+                  })}
                 </ul>
               </div>
 
@@ -343,19 +425,35 @@ export default function AdminVerificationsSection({
                 <div className="flex flex-wrap items-center gap-2.5 pt-2">
                   <button
                     type="button"
+                    disabled={activeItem.status === 'verificado'}
                     onClick={handleApprove}
-                    className="min-h-[40px] px-4 py-2 rounded-lg bg-[#0F1E36] hover:bg-[#2B4C7E] text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
+                    className={`min-h-[40px] px-4 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
+                      activeItem.status === 'verificado'
+                        ? 'bg-[#E6F9FD] text-[#0086A8] cursor-default'
+                        : 'bg-[#0F1E36] hover:bg-[#2B4C7E] text-white'
+                    }`}
                   >
                     <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
-                    <span>Aprobar verificación</span>
+                    <span>
+                      {activeItem.status === 'verificado' ? 'Aprobado' : 'Aprobar verificación'}
+                    </span>
                   </button>
                   <button
                     type="button"
+                    disabled={activeItem.status === 'rechazado'}
                     onClick={handleReject}
-                    className="min-h-[40px] px-4 py-2 rounded-lg border border-[#CBD5E1] bg-white hover:bg-[#FEF2F2] text-[#B91C1C] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
+                    className={`min-h-[40px] px-4 py-2 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
+                      activeItem.status === 'rechazado'
+                        ? 'border-[#FECACA] bg-[#FEF2F2] text-[#B91C1C] cursor-default'
+                        : 'border-[#CBD5E1] bg-white hover:bg-[#FEF2F2] text-[#B91C1C]'
+                    }`}
                   >
                     <XCircle className="w-4 h-4" aria-hidden="true" />
-                    <span>Solicitar corrección</span>
+                    <span>
+                      {activeItem.status === 'rechazado'
+                        ? 'Actualización pedida'
+                        : 'Pedir actualización'}
+                    </span>
                   </button>
                 </div>
               </div>
