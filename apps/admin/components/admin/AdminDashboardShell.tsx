@@ -44,6 +44,7 @@ export default function AdminDashboardShell({ adminUser }: AdminDashboardShellPr
     verifications,
     users,
     settings,
+    refresh,
     addBooking,
     updateBookingAction,
     markPayoutSettled,
@@ -83,26 +84,34 @@ export default function AdminDashboardShell({ adminUser }: AdminDashboardShellPr
     [bookings, vehicles]
   );
 
+  const handleSelectSection = (section: AdminSectionId) => {
+    setActiveSection(section);
+    void refresh();
+  };
+
   const handleOpenManualBooking = () => {
     setActiveSection('reservas');
     setOpenCreateBookingModal(true);
+    void refresh();
   };
 
   const handleInspectKycFromOverview = (itemId: string) => {
     setSelectedKycId(itemId);
     setActiveSection('verificaciones');
+    void refresh();
   };
 
   const handleInspectBookingFromOverview = (bookingId: string) => {
     setSelectedBookingId(bookingId);
     setActiveSection('reservas');
+    void refresh();
   };
 
   return (
     <div className="min-h-screen flex bg-[#F8FAFC] text-[#0F1E36]">
       <AdminSidebar
         activeSection={activeSection}
-        onSelectSection={setActiveSection}
+        onSelectSection={handleSelectSection}
         pendingVerificationsCount={kpis.pendingVerificationsCount}
         incidentsCount={kpis.incidentsCount}
         mobileOpen={mobileMenuOpen}

@@ -69,8 +69,9 @@ export default function ProfilePageClient() {
 
   const [activeTab, setActiveTab] = useState<ProfileTab>('identidad');
 
-  // Account edit fields (synced lazily on edit)
-  const [editName, setEditName] = useState<string | null>(null);
+  // Account edit fields (synced lazily on edit or from DB)
+  const [editFirstName, setEditFirstName] = useState<string | null>(null);
+  const [editLastName, setEditLastName] = useState<string | null>(null);
   const [editPhone, setEditPhone] = useState<string | null>(null);
   const [editCity, setEditCity] = useState<string | null>(null);
   const [editRole, setEditRole] = useState<UserRole | null>(null);
@@ -79,6 +80,7 @@ export default function ProfilePageClient() {
   const [editDocNumber, setEditDocNumber] = useState('');
   const [profileError, setProfileError] = useState<string | null>(null);
   const [savedNotice, setSavedNotice] = useState(false);
+  const [vehicleActionBusyId, setVehicleActionBusyId] = useState<string | null>(null);
 
   const [dbKycStatus, setDbKycStatus] = useState<string>('not_submitted');
   const [dbKycReason, setDbKycReason] = useState<string | null>(null);
@@ -96,7 +98,7 @@ export default function ProfilePageClient() {
       const [profRes, docsRes, vehRes] = await Promise.all([
         supabase
           .from('clients')
-          .select('kyc_status, kyc_rejection_reason')
+          .select('kyc_status, kyc_rejection_reason, first_name, last_name, full_name, phone_whatsapp, birth_date, national_id_type, national_id_number')
           .eq('id', user.id)
           .maybeSingle(),
         supabase
@@ -113,8 +115,15 @@ export default function ProfilePageClient() {
 
       if (!active) return;
       if (profRes.data) {
-        setDbKycStatus(profRes.data.kyc_status ?? 'not_submitted');
-        setDbKycReason(profRes.data.kyc_rejection_reason ?? null);
+        const p = profRes.data;
+        setDbKycStatus(p.kyc_status ?? 'not_submitted');
+        setDbKycReason(p.kyc_rejection_reason ?? null);
+        if (p.first_name) setEditFirstName((prev) => prev ?? p.first_name);
+        if (p.last_name) setEditLastName((prev) => prev ?? p.last_name);
+        if (p.phone_whatsapp) setEditPhone((prev) => prev ?? p.phone_whatsapp);
+        if (p.birth_date) setEditBirthDate((prev) => prev || p.birth_date);
+        if (p.national_id_type) setEditDocType(p.national_id_type as 'V' | 'E' | 'P');
+        if (p.national_id_number) setEditDocNumber((prev) => prev || p.national_id_number);
       }
       if (docsRes.data) {
         const deduped = new Map<string, DbKycDoc>();
@@ -148,6 +157,10 @@ export default function ProfilePageClient() {
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const params = new URLSearchParams(window.location.search);
+    const tabParam = params.get('tab');
+    if (tabParam === 'publicaciones' || tabParam === 'carros' || tabParam === 'datos' || tabParam === 'identidad') {
+      setActiveTab(tabParam);
+    }
     const docParam = params.get('doc');
     const hash = window.location.hash;
     const targetId = docParam ? `doc-${docParam}` : hash.startsWith('#doc-') ? hash.slice(1) : null;
@@ -201,18 +214,43 @@ export default function ProfilePageClient() {
     );
   }
 
-  const currentName = editName ?? user.fullName;
+  const nameParts = user.fullName.trim().split(/\s+/);
+  const currentFirstName = editFirstName ?? nameParts[0] ?? '';
+  const currentLastName = editLastName ?? nameParts.slice(1).join(' ');
+  const currentName = `${currentFirstName} ${currentLastName}`.trim();
   const currentPhone = editPhone ?? user.phone;
   const currentCity = editCity ?? user.city;
   const currentRole = editRole ?? user.role;
+
+  const handleVehicleStatusChange = async (
+    vehicleId: string,
+    nextStatus: 'approved' | 'paused' | 'rejected'
+  ) => {
+    setVehicleActionBusyId(vehicleId);
+    try {
+      const supabase = createBrowserSupabaseClient();
+      const { error } = await supabase
+        .from('vehicles')
+        .update({ status: nextStatus, updated_at: new Date().toISOString() })
+        .eq('id', vehicleId)
+        .eq('host_id', user.id);
+      if (!error) {
+        setMyVehicles((prev) =>
+          prev.map((v) => (v.id === vehicleId ? { ...v, status: nextStatus } : v))
+        );
+      }
+    } finally {
+      setVehicleActionBusyId(null);
+    }
+  };
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     setProfileError(null);
     setSavedNotice(false);
 
-    if (currentName.trim().length < 2) {
-      setProfileError('Ingresa tu nombre y apellido.');
+    if (currentFirstName.trim().length < 2 || currentLastName.trim().length < 2) {
+      setProfileError('Ingresa tus nombres y apellidos.');
       return;
     }
 
@@ -230,8 +268,23 @@ export default function ProfilePageClient() {
       }
     }
 
+    const supabase = createBrowserSupabaseClient();
+    await supabase
+      .from('clients')
+      .update({
+        first_name: currentFirstName.trim(),
+        last_name: currentLastName.trim(),
+        full_name: currentName,
+        phone_whatsapp: currentPhone.trim(),
+        birth_date: editBirthDate || null,
+        national_id_type: editDocType,
+        national_id_number: editDocNumber.trim() || null,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', user.id);
+
     await updateProfile({
-      fullName: currentName.trim(),
+      fullName: currentName,
       phone: currentPhone.trim(),
       city: currentCity.trim(),
       role: currentRole,
@@ -459,31 +512,97 @@ export default function ProfilePageClient() {
                     {myVehicles.map((veh) => (
                       <div
                         key={veh.id}
-                        className="rounded-xl border border-[#E2E8F0] bg-white p-4 flex items-center justify-between gap-4"
+                        className="rounded-xl border border-[#E2E8F0] bg-white p-4 space-y-3"
                       >
-                        <div>
-                          <p className="text-sm font-bold text-[#0F1E36]">
-                            {veh.make} {veh.model} ({veh.year})
-                          </p>
-                          <p className="text-xs text-[#64748B] mt-0.5">
-                            Placa: {veh.plate} · {veh.city} · ${veh.daily_rate_usd}/día
-                          </p>
+                        <div className="flex items-start justify-between gap-4">
+                          <div>
+                            <p className="text-sm font-bold text-[#0F1E36]">
+                              {veh.make} {veh.model} ({veh.year})
+                            </p>
+                            <p className="text-xs text-[#64748B] mt-0.5">
+                              Placa: {veh.plate} · {veh.city} ·{' '}
+                              {veh.daily_rate_usd > 0
+                                ? `$${veh.daily_rate_usd}/día`
+                                : 'Tarifa por asignar'}
+                            </p>
+                          </div>
+                          <span
+                            className={`text-xs font-semibold px-2.5 py-1 rounded-full shrink-0 ${
+                              veh.status === 'approved'
+                                ? 'bg-[#F0FDFA] text-[#0086A8]'
+                                : veh.status === 'price_pending_host'
+                                  ? 'bg-[#E6F9FD] text-[#0F1E36]'
+                                  : veh.status === 'paused'
+                                    ? 'bg-[#FEF3C7] text-[#92400E]'
+                                    : veh.status === 'rejected'
+                                      ? 'bg-red-50 text-red-700'
+                                      : 'bg-[#F1F5F9] text-[#2B4C7E]'
+                            }`}
+                          >
+                            {veh.status === 'approved'
+                              ? 'Publicado'
+                              : veh.status === 'price_pending_host'
+                                ? 'Tarifa asignada'
+                                : veh.status === 'paused'
+                                  ? 'Pausado'
+                                  : veh.status === 'rejected'
+                                    ? 'Rechazado'
+                                    : 'En validación'}
+                          </span>
                         </div>
-                        <span
-                          className={`text-xs font-semibold px-2.5 py-1 rounded-full ${
-                            veh.status === 'approved'
-                              ? 'bg-[#F0FDFA] text-[#0086A8]'
-                              : veh.status === 'rejected'
-                                ? 'bg-red-50 text-red-700'
-                                : 'bg-[#F1F5F9] text-[#2B4C7E]'
-                          }`}
-                        >
-                          {veh.status === 'approved'
-                            ? 'Publicado'
-                            : veh.status === 'rejected'
-                              ? 'Rechazado'
-                              : 'En validación'}
-                        </span>
+
+                        {veh.status === 'price_pending_host' && (
+                          <div className="rounded-lg border border-[#00B4D8]/30 bg-[#F0FDFA] p-3 space-y-2">
+                            <p className="text-xs text-[#0F1E36]">
+                              <strong>Validación de vehículo aprobada.</strong> Tarifa diaria sugerida:{' '}
+                              <strong>${veh.daily_rate_usd}/día</strong>.
+                            </p>
+                            <div className="flex flex-wrap gap-2">
+                              <button
+                                type="button"
+                                disabled={vehicleActionBusyId === veh.id}
+                                onClick={() => void handleVehicleStatusChange(veh.id, 'approved')}
+                                className="min-h-[34px] px-3.5 py-1.5 rounded-lg bg-[#0F1E36] hover:bg-[#2B4C7E] text-white text-xs font-semibold transition-colors disabled:opacity-50"
+                              >
+                                Aceptar y publicar
+                              </button>
+                              <button
+                                type="button"
+                                disabled={vehicleActionBusyId === veh.id}
+                                onClick={() => void handleVehicleStatusChange(veh.id, 'paused')}
+                                className="min-h-[34px] px-3.5 py-1.5 rounded-lg border border-[#CBD5E1] bg-white hover:bg-[#FEF2F2] text-[#B91C1C] text-xs font-semibold transition-colors disabled:opacity-50"
+                              >
+                                No aceptar (pausar)
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
+                        {veh.status === 'approved' && (
+                          <div className="flex justify-end">
+                            <button
+                              type="button"
+                              disabled={vehicleActionBusyId === veh.id}
+                              onClick={() => void handleVehicleStatusChange(veh.id, 'paused')}
+                              className="min-h-[34px] px-3.5 py-1.5 rounded-lg border border-[#CBD5E1] bg-white hover:bg-[#F8FAFC] text-[#0F1E36] text-xs font-semibold transition-colors disabled:opacity-50"
+                            >
+                              {vehicleActionBusyId === veh.id ? 'Pausando...' : 'Pausar publicación'}
+                            </button>
+                          </div>
+                        )}
+
+                        {veh.status === 'paused' && (
+                          <div className="flex justify-end">
+                            <button
+                              type="button"
+                              disabled={vehicleActionBusyId === veh.id}
+                              onClick={() => void handleVehicleStatusChange(veh.id, 'approved')}
+                              className="min-h-[34px] px-3.5 py-1.5 rounded-lg bg-[#00B4D8] hover:bg-[#00A2C4] text-[#0F1E36] text-xs font-semibold transition-colors disabled:opacity-50"
+                            >
+                              {vehicleActionBusyId === veh.id ? 'Reactivando...' : 'Reactivar publicación'}
+                            </button>
+                          </div>
+                        )}
                       </div>
                     ))}
                   </div>
@@ -539,17 +658,36 @@ export default function ProfilePageClient() {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
                     <label
-                      htmlFor="prof-name"
+                      htmlFor="prof-first-name"
                       className="block text-xs font-medium text-[#0F1E36]"
                     >
-                      Nombre y apellido
+                      Nombres
                     </label>
                     <input
-                      id="prof-name"
+                      id="prof-first-name"
                       type="text"
-                      value={currentName}
+                      value={currentFirstName}
                       onChange={(e) => {
-                        setEditName(e.target.value);
+                        setEditFirstName(e.target.value);
+                        setSavedNotice(false);
+                      }}
+                      className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#2B4C7E]"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="prof-last-name"
+                      className="block text-xs font-medium text-[#0F1E36]"
+                    >
+                      Apellidos
+                    </label>
+                    <input
+                      id="prof-last-name"
+                      type="text"
+                      value={currentLastName}
+                      onChange={(e) => {
+                        setEditLastName(e.target.value);
                         setSavedNotice(false);
                       }}
                       className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#2B4C7E]"

@@ -108,7 +108,10 @@ export default function IdentityVerificationSection({
   const [otpInput, setOtpInput] = useState('');
   const [phoneError, setPhoneError] = useState<string | null>(null);
 
-  // 2. Document state
+  // 2. Document state (includes Nombres, Apellidos, Fecha de nacimiento)
+  const [firstName, setFirstName] = useState('');
+  const [lastName, setLastName] = useState('');
+  const [birthDate, setBirthDate] = useState('');
   const [docType, setDocType] = useState<'Cédula' | 'Pasaporte'>(
     identity.document.docType
   );
@@ -193,6 +196,24 @@ export default function IdentityVerificationSection({
       expiryDate: docExpiry,
       fileName: docFile,
     });
+    if (firstName.trim().length < 2) {
+      errs.firstName = 'Ingresa tus nombres.';
+    }
+    if (lastName.trim().length < 2) {
+      errs.lastName = 'Ingresa tus apellidos.';
+    }
+    if (!birthDate) {
+      errs.birthDate = 'Indica tu fecha de nacimiento.';
+    } else {
+      const b = new Date(birthDate);
+      const today = new Date();
+      let age = today.getFullYear() - b.getFullYear();
+      const m = today.getMonth() - b.getMonth();
+      if (m < 0 || (m === 0 && today.getDate() < b.getDate())) age -= 1;
+      if (Number.isNaN(age) || age < 21) {
+        errs.birthDate = 'Debes tener al menos 21 años.';
+      }
+    }
     if (Object.keys(errs).length > 0) {
       setDocErrors(errs);
       return;
@@ -212,6 +233,10 @@ export default function IdentityVerificationSection({
         await supabase
           .from('clients')
           .update({
+            first_name: firstName.trim(),
+            last_name: lastName.trim(),
+            full_name: `${firstName.trim()} ${lastName.trim()}`,
+            birth_date: birthDate || null,
             national_id_type: docType === 'Pasaporte' ? 'P' : 'V',
             national_id_number: docNumber.trim(),
             national_id_expires_at: docExpiry || null,
@@ -495,6 +520,73 @@ export default function IdentityVerificationSection({
               {dbDocNotes?.['id_front'] || 'Por favor adjunta una nueva foto nítida de tu documento.'}
             </div>
           )}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div>
+              <label
+                htmlFor="id-first-name"
+                className="block text-xs font-medium text-[#0F1E36]"
+              >
+                Nombres
+              </label>
+              <input
+                id="id-first-name"
+                type="text"
+                value={firstName}
+                onChange={(e) => setFirstName(e.target.value)}
+                placeholder="Ej. María José"
+                className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#2B4C7E]"
+              />
+              {docErrors.firstName && (
+                <p role="alert" className="mt-1 text-xs text-red-700">
+                  {docErrors.firstName}
+                </p>
+              )}
+            </div>
+
+            <div>
+              <label
+                htmlFor="id-last-name"
+                className="block text-xs font-medium text-[#0F1E36]"
+              >
+                Apellidos
+              </label>
+              <input
+                id="id-last-name"
+                type="text"
+                value={lastName}
+                onChange={(e) => setLastName(e.target.value)}
+                placeholder="Ej. González Pérez"
+                className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#2B4C7E]"
+              />
+              {docErrors.lastName && (
+                <p role="alert" className="mt-1 text-xs text-red-700">
+                  {docErrors.lastName}
+                </p>
+              )}
+            </div>
+
+            <div>
+              <label
+                htmlFor="id-birth-date"
+                className="block text-xs font-medium text-[#0F1E36]"
+              >
+                Fecha de nacimiento (mín. 21 años)
+              </label>
+              <input
+                id="id-birth-date"
+                type="date"
+                value={birthDate}
+                onChange={(e) => setBirthDate(e.target.value)}
+                className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] border border-[#CBD5E1] rounded-lg tabular-nums focus:outline-none focus:border-[#2B4C7E]"
+              />
+              {docErrors.birthDate && (
+                <p role="alert" className="mt-1 text-xs text-red-700">
+                  {docErrors.birthDate}
+                </p>
+              )}
+            </div>
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div>
               <label

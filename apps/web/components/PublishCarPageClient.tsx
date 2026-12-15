@@ -4,7 +4,7 @@ import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
 import { useSearchParams } from 'next/navigation';
-import { CheckCircle2, ShieldCheck, ArrowRight, Check, Upload, Lock } from 'lucide-react';
+import { CheckCircle2, ShieldCheck, ArrowRight, Check, Upload, Lock, ChevronLeft, ChevronRight, X } from 'lucide-react';
 import Navbar from '@/components/Navbar';
 import Footer from '@/components/Footer';
 import { createBrowserSupabaseClient } from '@ruedalo/db';
@@ -64,8 +64,9 @@ export default function PublishCarPageClient() {
   });
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [publishedVehicle, setPublishedVehicle] = useState<Vehicle | null>(null);
-  const [photoFile, setPhotoFile] = useState<File | null>(null);
-  const [photoPreviewUrl, setPhotoPreviewUrl] = useState<string | null>(null);
+  const [photoFiles, setPhotoFiles] = useState<File[]>([]);
+  const [photoPreviewUrls, setPhotoPreviewUrls] = useState<string[]>([]);
+  const [bannerIndex, setBannerIndex] = useState(0);
   const [plate, setPlate] = useState('');
   const [titleDocFile, setTitleDocFile] = useState<File | null>(null);
   const [rcvDocFile, setRcvDocFile] = useState<File | null>(null);
@@ -128,8 +129,8 @@ export default function PublishCarPageClient() {
     if (!rcvDocFile) {
       validationErrors.rcvDoc = 'Adjunta la póliza RCV o seguro vigente.';
     }
-    if (!photoFile) {
-      validationErrors.photo = 'Adjunta al menos la foto principal del vehículo.';
+    if (photoFiles.length < 5) {
+      validationErrors.photo = 'Debes cargar al menos 5 fotos reales del vehículo.';
     }
     if (!acceptedTerms) {
       validationErrors.terms = 'Debes aceptar el contrato de Términos y Condiciones de Anfitrión.';
@@ -140,24 +141,27 @@ export default function PublishCarPageClient() {
     }
 
     setIsPublishing(true);
-    const rateNum = Math.round(Number(form.dailyRate));
+    const rateNum = 0;
     const yearNum = Number(form.year);
     const seatsNum = Math.max(2, Math.min(9, Number(form.seats) || 5));
     const localVehicleId = `veh-host-${Date.now()}`;
 
     let finalImageUrl = CATEGORY_FALLBACK_IMAGE[form.category];
-    let uploadedObjectKey: string | null = null;
+    const uploadedPhotos: { objectKey: string; publicUrl: string }[] = [];
 
     try {
-      if (photoFile) {
+      for (const file of photoFiles) {
         const uploaded = await uploadVehiclePhotoToR2({
           vehicleId: localVehicleId,
-          file: photoFile,
+          file,
         });
-        uploadedObjectKey = uploaded.objectKey;
-        if (uploaded.publicUrl.startsWith('http')) {
-          finalImageUrl = uploaded.publicUrl;
-        }
+        uploadedPhotos.push({
+          objectKey: uploaded.objectKey,
+          publicUrl: uploaded.publicUrl,
+        });
+      }
+      if (uploadedPhotos[0]?.publicUrl.startsWith('http')) {
+        finalImageUrl = uploadedPhotos[0].publicUrl;
       }
 
       const supabase = createBrowserSupabaseClient();
@@ -185,8 +189,8 @@ export default function PublishCarPageClient() {
             seats: seatsNum,
             city: form.city.trim(),
             airport_delivery_available: form.airportDelivery,
-            daily_rate_usd: rateNum,
-            security_deposit_usd: Math.max(120, Math.round(rateNum * 2)),
+            daily_rate_usd: 0,
+            security_deposit_usd: 150,
             terms_accepted_at: new Date().toISOString(),
           })
           .select('id')
@@ -197,14 +201,16 @@ export default function PublishCarPageClient() {
         }
 
         if (insertedVehicle) {
-          if (uploadedObjectKey) {
-            await supabase.from('vehicle_photos').insert({
-              vehicle_id: insertedVehicle.id,
-              object_key: uploadedObjectKey,
-              public_url: finalImageUrl,
-              is_cover: true,
-              sort_order: 0,
-            });
+          if (uploadedPhotos.length > 0) {
+            await supabase.from('vehicle_photos').insert(
+              uploadedPhotos.map((p, idx) => ({
+                vehicle_id: insertedVehicle.id,
+                object_key: p.objectKey,
+                public_url: p.publicUrl,
+                is_cover: idx === 0,
+                sort_order: idx,
+              }))
+            );
           }
           if (titleDocFile) {
             await uploadPrivateKyvDocument({
@@ -253,7 +259,8 @@ export default function PublishCarPageClient() {
       transmission: form.transmission,
       fuel: form.fuel,
       mileagePolicy: '300 km/día incluidos',
-      imageUrl: photoPreviewUrl ?? finalImageUrl,
+      imageUrl: photoPreviewUrls[0] ?? finalImageUrl,
+      images: photoPreviewUrls.length > 0 ? photoPreviewUrls : [finalImageUrl],
       hostName: form.hostName.trim(),
       hostTrips: 1,
       hostResponseMinutes: 10,
@@ -652,32 +659,12 @@ export default function PublishCarPageClient() {
                     </div>
 
                     <div>
-                      <label
-                        htmlFor="host-rate"
-                        className="block text-xs font-medium text-[#0F1E36]"
-                      >
-                        Tarifa diaria (USD)
-                      </label>
-                      <input
-                        id="host-rate"
-                        type="number"
-                        min={20}
-                        max={500}
-                        value={form.dailyRate}
-                        onChange={(e) =>
-                          setForm({ ...form, dailyRate: e.target.value })
-                        }
-                        className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] border border-[#CBD5E1] rounded-lg tabular-nums focus:outline-none focus:border-[#2B4C7E]"
-                      />
-                      {errors.dailyRate ? (
-                        <p role="alert" className="mt-1 text-xs text-red-700">
-                          {errors.dailyRate}
-                        </p>
-                      ) : (
-                        <p className="mt-1 text-xs text-[#64748B] tabular-nums">
-                          Recibes ${hostNetDaily}/día netos (80%)
-                        </p>
-                      )}
+                      <span className="block text-xs font-medium text-[#0F1E36]">
+                        Tarifa diaria
+                      </span>
+                      <div className="mt-1.5 min-h-[44px] px-3.5 py-2 text-xs text-[#2B4C7E] bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg flex items-center">
+                        Asignada por RUEDALO al aprobar
+                      </div>
                     </div>
 
                     <div>
@@ -829,7 +816,7 @@ export default function PublishCarPageClient() {
                       htmlFor="host-photo"
                       className="block text-xs font-medium text-[#0F1E36]"
                     >
-                      Foto principal del vehículo (subida directa a Cloudflare R2)
+                      Fotos reales del vehículo (mínimo 5 fotos · formato banner)
                     </label>
                     <label
                       htmlFor="host-photo"
@@ -837,24 +824,62 @@ export default function PublishCarPageClient() {
                     >
                       <Upload className="w-4 h-4 text-[#2B4C7E] shrink-0" aria-hidden="true" />
                       <span className="text-xs text-[#0F1E36] truncate">
-                        {photoFile
-                          ? `Seleccionada: ${photoFile.name}`
-                          : 'Seleccionar imagen JPEG, PNG o WebP'}
+                        {photoFiles.length > 0
+                          ? `${photoFiles.length} foto(s) cargada(s) · Agregar más`
+                          : 'Seleccionar al menos 5 imágenes reales (JPEG, PNG o WebP)'}
                       </span>
                       <input
                         id="host-photo"
                         type="file"
+                        multiple
                         accept="image/jpeg,image/png,image/webp"
                         className="sr-only"
                         onChange={(e) => {
-                          const file = e.target.files?.[0] ?? null;
-                          setPhotoFile(file);
-                          if (file) {
-                            setPhotoPreviewUrl(URL.createObjectURL(file));
-                          }
+                          const selected = Array.from(e.target.files ?? []);
+                          if (selected.length === 0) return;
+                          setPhotoFiles((prev) => [...prev, ...selected]);
+                          setPhotoPreviewUrls((prev) => [
+                            ...prev,
+                            ...selected.map((f) => URL.createObjectURL(f)),
+                          ]);
+                          setErrors((prev) => {
+                            const next = { ...prev };
+                            delete next.photo;
+                            return next;
+                          });
                         }}
                       />
                     </label>
+                    {photoPreviewUrls.length > 0 && (
+                      <div className="mt-2.5 grid grid-cols-5 gap-2">
+                        {photoPreviewUrls.map((url, idx) => (
+                          <div
+                            key={`${url}-${idx}`}
+                            className="relative aspect-[16/10] rounded-lg overflow-hidden border border-[#E2E8F0] bg-[#F8FAFC]"
+                          >
+                            <Image
+                              src={url}
+                              alt={`Foto ${idx + 1}`}
+                              fill
+                              sizes="120px"
+                              className="object-cover"
+                            />
+                            <button
+                              type="button"
+                              aria-label={`Quitar foto ${idx + 1}`}
+                              onClick={() => {
+                                setPhotoFiles((prev) => prev.filter((_, i) => i !== idx));
+                                setPhotoPreviewUrls((prev) => prev.filter((_, i) => i !== idx));
+                                setBannerIndex(0);
+                              }}
+                              className="absolute top-1 right-1 w-5 h-5 rounded-full bg-black/65 text-white flex items-center justify-center"
+                            >
+                              <X className="w-3 h-3" aria-hidden="true" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                     {errors.photo && (
                       <p role="alert" className="mt-1 text-xs text-red-700">
                         {errors.photo}
@@ -972,15 +997,54 @@ export default function PublishCarPageClient() {
               {/* Right: Live preview & owner summary */}
               <aside className="lg:col-span-5 lg:sticky lg:top-24 space-y-6">
                 <div className="rounded-2xl border border-[#E2E8F0] overflow-hidden bg-white">
-                  <div className="relative aspect-[4/3] w-full bg-[#F8FAFC]">
-                    <Image
-                      src={CATEGORY_FALLBACK_IMAGE[form.category]}
-                      alt={`Vista previa categoría ${form.category}`}
-                      fill
-                      sizes="(max-width: 1024px) 100vw, 480px"
-                      referrerPolicy="no-referrer"
-                      className="object-cover"
-                    />
+                  <div className="relative aspect-[16/9] w-full bg-[#F8FAFC] flex items-center justify-center">
+                    {photoPreviewUrls.length > 0 ? (
+                      <>
+                        <Image
+                          src={photoPreviewUrls[bannerIndex] ?? photoPreviewUrls[0]}
+                          alt={`Banner del vehículo - foto ${bannerIndex + 1}`}
+                          fill
+                          sizes="(max-width: 1024px) 100vw, 480px"
+                          className="object-cover"
+                        />
+                        {photoPreviewUrls.length > 1 && (
+                          <>
+                            <button
+                              type="button"
+                              aria-label="Foto anterior"
+                              onClick={() =>
+                                setBannerIndex(
+                                  (prev) => (prev - 1 + photoPreviewUrls.length) % photoPreviewUrls.length
+                                )
+                              }
+                              className="absolute left-2.5 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-black/45 hover:bg-black/65 text-white flex items-center justify-center"
+                            >
+                              <ChevronLeft className="w-4 h-4 text-white" aria-hidden="true" />
+                            </button>
+                            <button
+                              type="button"
+                              aria-label="Foto siguiente"
+                              onClick={() =>
+                                setBannerIndex((prev) => (prev + 1) % photoPreviewUrls.length)
+                              }
+                              className="absolute right-2.5 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-black/45 hover:bg-black/65 text-white flex items-center justify-center"
+                            >
+                              <ChevronRight className="w-4 h-4 text-white" aria-hidden="true" />
+                            </button>
+                          </>
+                        )}
+                        <span className="absolute bottom-2.5 right-2.5 px-2 py-0.5 rounded-full bg-black/60 text-white text-[11px] font-semibold tabular-nums">
+                          {bannerIndex + 1} / {photoPreviewUrls.length}
+                        </span>
+                      </>
+                    ) : (
+                      <div className="px-6 text-center space-y-1.5">
+                        <Upload className="w-6 h-6 text-[#94A3B8] mx-auto" aria-hidden="true" />
+                        <p className="text-xs font-medium text-[#64748B]">
+                          Sube al menos 5 fotos reales para ver el banner del vehículo
+                        </p>
+                      </div>
+                    )}
                   </div>
                   <div className="p-5">
                     <p className="text-xs text-[#64748B]">
@@ -996,16 +1060,9 @@ export default function PublishCarPageClient() {
                       {form.fuel}
                     </p>
 
-                    <div className="mt-4 pt-4 border-t border-[#E2E8F0] flex items-baseline justify-between tabular-nums">
-                      <div>
-                        <span className="font-display text-xl font-bold text-[#0F1E36]">
-                          ${parsedRate}
-                        </span>
-                        <span className="text-xs text-[#64748B]"> / día</span>
-                      </div>
-                      <span className="text-xs font-semibold text-[#2B4C7E]">
-                        Tu neto: ${hostNetDaily}/día (80%)
-                      </span>
+                    <div className="mt-4 pt-4 border-t border-[#E2E8F0] flex items-center justify-between text-xs text-[#2B4C7E] font-semibold">
+                      <span>Tarifa diaria evaluada al validar</span>
+                      <span>80% neto para ti</span>
                     </div>
                   </div>
                 </div>
@@ -1017,17 +1074,12 @@ export default function PublishCarPageClient() {
                       aria-hidden="true"
                     />
                     <h3 className="font-display text-base font-bold">
-                      Estimación con 12 días al mes
+                      Publicación sujeta a aprobación
                     </h3>
                   </div>
-                  <div className="flex items-baseline justify-between border-b border-white/15 pb-3 tabular-nums">
-                    <span className="text-sm text-white/75">
-                      Ingreso neto mensual (80%)
-                    </span>
-                    <span className="font-display text-2xl font-bold text-[#00B4D8]">
-                      ${monthlyEstimate.netMonthly.toLocaleString('es-VE')}
-                    </span>
-                  </div>
+                  <p className="text-xs text-white/80 leading-relaxed">
+                    Nuestro equipo validará tus documentos y asignará la tarifa diaria óptima. Recibirás una notificación para aceptar y publicar.
+                  </p>
                   <ul className="space-y-2 text-xs text-white/80">
                     <li className="flex items-center gap-2">
                       <Check

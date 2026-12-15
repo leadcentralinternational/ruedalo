@@ -114,7 +114,7 @@ export function useRuedaloStore() {
         const [{ data }, { data: activeBookings }] = await Promise.all([
           supabase
             .from('vehicles')
-            .select('id, host_id, make, model, year, body_type, city, airport_delivery_available, daily_rate_usd, security_deposit_usd, seats, transmission, fuel_type, zone, vehicle_photos(public_url, is_cover)')
+            .select('id, host_id, make, model, year, body_type, city, airport_delivery_available, daily_rate_usd, security_deposit_usd, seats, transmission, fuel_type, zone, vehicle_photos(public_url, is_cover, sort_order)')
             .eq('status', 'approved')
             .order('created_at', { ascending: false }),
           supabase
@@ -144,11 +144,13 @@ export function useRuedaloStore() {
           const body = String(v.body_type ?? 'sedan');
           const category: VehicleCategory =
             body === '4x4' ? '4x4' : body === 'suv' ? 'SUV' : 'Sedán';
-          const photos = (v.vehicle_photos as { public_url: string; is_cover: boolean }[] | null) ?? [];
-          const cover = photos.find((p) => p.is_cover) ?? photos[0];
-          const imageUrl = cover?.public_url?.startsWith('http')
-            ? cover.public_url
-            : CATEGORY_FALLBACK_IMAGE[category];
+          const photos = ((v.vehicle_photos as { public_url: string; is_cover: boolean; sort_order?: number }[] | null) ?? [])
+            .slice()
+            .sort((a, b) => (a.is_cover === b.is_cover ? (a.sort_order ?? 0) - (b.sort_order ?? 0) : a.is_cover ? -1 : 1));
+          const validUrls = photos
+            .map((p) => p.public_url)
+            .filter((u): u is string => typeof u === 'string' && u.startsWith('http'));
+          const imageUrl = validUrls[0] ?? CATEGORY_FALLBACK_IMAGE[category];
           return {
             id: String(v.id),
             title: `${v.make} ${v.model}`,
@@ -158,6 +160,7 @@ export function useRuedaloStore() {
             category,
             city: String(v.city ?? 'Caracas'),
             airportDelivery: Boolean(v.airport_delivery_available),
+            images: validUrls.length > 0 ? validUrls : [imageUrl],
             dailyRate: Number(v.daily_rate_usd ?? 0),
             depositAmount: Number(v.security_deposit_usd ?? 0),
             rating: 5.0,

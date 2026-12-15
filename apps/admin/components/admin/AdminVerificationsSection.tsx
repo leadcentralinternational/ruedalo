@@ -20,7 +20,8 @@ interface AdminVerificationsSectionProps {
     itemId: string,
     decision: Extract<AdminDecisionStatus, 'verificado' | 'rechazado'>,
     reviewerNote: string,
-    documentId?: string
+    documentId?: string,
+    dailyRateUsd?: number
   ) => void;
 }
 
@@ -40,6 +41,8 @@ export default function AdminVerificationsSection({
   const [noteError, setNoteError] = useState<string | null>(null);
   const [docNotes, setDocNotes] = useState<Record<string, string>>({});
   const [docNoteErrors, setDocNoteErrors] = useState<Record<string, string>>({});
+  const [dailyRateDraft, setDailyRateDraft] = useState<string>('');
+  const [dailyRateError, setDailyRateError] = useState<string | null>(null);
   const [openingDocPath, setOpeningDocPath] = useState<string | null>(null);
 
   const handleOpenSignedDoc = async (bucket: string, storagePath: string) => {
@@ -81,16 +84,29 @@ export default function AdminVerificationsSection({
     onSelectItemId(item.id);
     setNoteDraft(item.reviewerNote ?? '');
     setNoteError(null);
+    setDailyRateDraft(item.dailyRateUsd && item.dailyRateUsd > 0 ? String(item.dailyRateUsd) : '');
+    setDailyRateError(null);
   };
 
   const handleDocApprove = (docId: string) => {
     if (!activeItem) return;
+    let parsedRate: number | undefined;
+    if (activeItem.kind === 'vehiculo') {
+      const candidate = Number(dailyRateDraft || activeItem.dailyRateUsd || 0);
+      if (Number.isNaN(candidate) || candidate < 10) {
+        setDailyRateError('Asigna una tarifa diaria válida (mínimo $10 USD) antes de aprobar.');
+        return;
+      }
+      parsedRate = candidate;
+      setDailyRateError(null);
+    }
     const perDocNote = (docNotes[docId] ?? '').trim();
     onReviewDecision(
       activeItem.id,
       'verificado',
       perDocNote || 'Documento aprobado por operaciones.',
-      docId
+      docId,
+      parsedRate
     );
     setDocNoteErrors((prev) => {
       const next = { ...prev };
@@ -119,10 +135,22 @@ export default function AdminVerificationsSection({
 
   const handleApprove = () => {
     if (!activeItem) return;
+    let parsedRate: number | undefined;
+    if (activeItem.kind === 'vehiculo') {
+      const candidate = Number(dailyRateDraft || activeItem.dailyRateUsd || 0);
+      if (Number.isNaN(candidate) || candidate < 10) {
+        setDailyRateError('Asigna una tarifa diaria válida (mínimo $10 USD) para aprobar el vehículo.');
+        return;
+      }
+      parsedRate = candidate;
+      setDailyRateError(null);
+    }
     onReviewDecision(
       activeItem.id,
       'verificado',
-      noteDraft.trim() || 'Documentación validada y aprobada por operaciones.'
+      noteDraft.trim() || 'Documentación validada y aprobada por operaciones.',
+      undefined,
+      parsedRate
     );
     setNoteError(null);
   };
@@ -436,6 +464,36 @@ export default function AdminVerificationsSection({
 
               {/* Reviewer note + decision controls */}
               <div className="pt-2 space-y-3">
+                {activeItem.kind === 'vehiculo' && (
+                  <div className="rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] p-4 space-y-2">
+                    <label
+                      htmlFor="kyv-daily-rate"
+                      className="block text-xs font-semibold text-[#0F1E36]"
+                    >
+                      Tarifa diaria asignada por RUEDALO (USD / día)
+                    </label>
+                    <input
+                      id="kyv-daily-rate"
+                      type="number"
+                      min={10}
+                      max={1000}
+                      value={dailyRateDraft || (activeItem.dailyRateUsd && activeItem.dailyRateUsd > 0 ? String(activeItem.dailyRateUsd) : '')}
+                      onChange={(e) => {
+                        setDailyRateDraft(e.target.value);
+                        if (dailyRateError) setDailyRateError(null);
+                      }}
+                      placeholder="Ej. 65"
+                      className="w-full sm:w-48 min-h-[40px] rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-sm font-semibold text-[#0F1E36] focus:outline-none focus:border-[#00B4D8]"
+                    />
+                    <p className="text-[11px] text-[#64748B]">
+                      Al aprobar, el anfitrión recibirá una notificación con esta tarifa para aceptar y publicar.
+                    </p>
+                    {dailyRateError && (
+                      <p className="text-xs text-[#B91C1C]">{dailyRateError}</p>
+                    )}
+                  </div>
+                )}
+
                 <label
                   htmlFor="kyc-reviewer-note"
                   className="block text-xs font-semibold text-[#0F1E36]"

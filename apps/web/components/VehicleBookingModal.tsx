@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
 import { motion } from 'motion/react';
@@ -14,6 +14,8 @@ import {
   Users,
   Fuel,
   Gauge,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 import { createBrowserSupabaseClient } from '@ruedalo/db';
 import { uploadPaymentReceipt } from '@/lib/storage-client';
@@ -71,6 +73,15 @@ export default function VehicleBookingModal({
   const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [photoIdx, setPhotoIdx] = useState(0);
+
+  const gallery = useMemo(() => {
+    return vehicle.images && vehicle.images.length > 0 ? vehicle.images : [vehicle.imageUrl];
+  }, [vehicle.images, vehicle.imageUrl]);
+
+  useEffect(() => {
+    setPhotoIdx(0);
+  }, [vehicle.id]);
   const [driverName, setDriverName] = useState('');
   const [driverEmail, setDriverEmail] = useState('');
   const [driverPhone, setDriverPhone] = useState('');
@@ -435,13 +446,36 @@ export default function VehicleBookingModal({
             <div className="lg:col-span-6 space-y-6 lg:sticky lg:top-20 lg:self-start">
               <div className="relative aspect-[4/3] w-full overflow-hidden rounded-xl border border-[#E2E8F0] bg-[#F8FAFC]">
                 <Image
-                  src={vehicle.imageUrl}
-                  alt={vehicle.title}
+                  src={gallery[photoIdx] ?? vehicle.imageUrl}
+                  alt={`${vehicle.title} - foto ${photoIdx + 1}`}
                   fill
                   sizes="(max-width: 1024px) 100vw, 450px"
                   referrerPolicy="no-referrer"
                   className="object-cover"
                 />
+                <button
+                  type="button"
+                  aria-label="Imagen anterior"
+                  onClick={() =>
+                    setPhotoIdx((prev) => (prev - 1 + gallery.length) % gallery.length)
+                  }
+                  className="absolute left-3 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-black/45 hover:bg-black/65 text-white flex items-center justify-center transition-colors shadow-md"
+                >
+                  <ChevronLeft className="w-5 h-5 text-white" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Siguiente imagen"
+                  onClick={() => setPhotoIdx((prev) => (prev + 1) % gallery.length)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-black/45 hover:bg-black/65 text-white flex items-center justify-center transition-colors shadow-md"
+                >
+                  <ChevronRight className="w-5 h-5 text-white" aria-hidden="true" />
+                </button>
+                {gallery.length > 1 && (
+                  <span className="absolute bottom-3 right-3 px-2.5 py-0.5 rounded-full bg-black/55 text-white text-[11px] font-semibold tabular-nums">
+                    {photoIdx + 1} / {gallery.length}
+                  </span>
+                )}
               </div>
 
               <div>
