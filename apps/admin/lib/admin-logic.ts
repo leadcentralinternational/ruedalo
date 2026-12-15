@@ -89,6 +89,7 @@ export interface KycReviewItem {
   expiryDate: string;
   submittedAt: string;
   status: AdminDecisionStatus;
+  dailyRateUsd?: number;
   reviewerNote?: string;
   checklist: {
     id?: string;

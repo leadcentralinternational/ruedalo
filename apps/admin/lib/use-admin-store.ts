@@ -116,35 +116,31 @@ export function useAdminStore() {
     DEFAULT_PLATFORM_SETTINGS
   );
 
+  const refresh = useCallback(async () => {
+    try {
+      const res = await fetch('/api/admin/data', { cache: 'no-store' });
+      if (!res.ok) return;
+      const data = (await res.json()) as {
+        ok?: boolean;
+        users?: AdminUserRecord[];
+        vehicles?: AdminVehicle[];
+        verifications?: KycReviewItem[];
+        bookings?: AdminBooking[];
+      };
+      if (!data?.ok) return;
+      if (Array.isArray(data.users)) setUsers(data.users);
+      if (Array.isArray(data.vehicles)) setVehicles(data.vehicles);
+      if (Array.isArray(data.verifications)) setVerifications(data.verifications);
+      if (Array.isArray(data.bookings)) setBookings(data.bookings);
+    } catch {
+      // Mantiene estado actual si falla la red
+    }
+  }, []);
+
   // Cargar datos reales desde PostgreSQL (0 usuarios/vehículos si la DB está vacía)
   useEffect(() => {
-    let active = true;
-    fetch('/api/admin/data')
-      .then((res) => (res.ok ? res.json() : null))
-      .then(
-        (
-          data: {
-            ok?: boolean;
-            users?: AdminUserRecord[];
-            vehicles?: AdminVehicle[];
-            verifications?: KycReviewItem[];
-            bookings?: AdminBooking[];
-          } | null
-        ) => {
-          if (!active || !data?.ok) return;
-          if (Array.isArray(data.users)) setUsers(data.users);
-          if (Array.isArray(data.vehicles)) setVehicles(data.vehicles);
-          if (Array.isArray(data.verifications)) setVerifications(data.verifications);
-          if (Array.isArray(data.bookings)) setBookings(data.bookings);
-        }
-      )
-      .catch(() => {
-        // Mantiene arreglos vacíos si falla la red
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
+    void refresh();
+  }, [refresh]);
 
   const addBooking = useCallback(
     (record: AdminBooking) => {
@@ -230,7 +226,8 @@ export function useAdminStore() {
       itemId: string,
       decision: Extract<AdminDecisionStatus, 'verificado' | 'rechazado'>,
       reviewerNote: string,
-      documentId?: string
+      documentId?: string,
+      dailyRateUsd?: number
     ) => {
       const targetItem = verifications.find((item) => item.id === itemId);
       if (!targetItem) return;
@@ -286,7 +283,10 @@ export function useAdminStore() {
           decision,
           reviewerNote,
           ...(documentId ? { documentId } : {}),
+          ...(typeof dailyRateUsd === 'number' && dailyRateUsd > 0 ? { dailyRateUsd } : {}),
         }),
+      }).then((res) => {
+        if (res.ok) void refresh();
       });
 
       if (targetItem && targetItem.kind === 'identidad') {
@@ -313,7 +313,7 @@ export function useAdminStore() {
         );
       }
     },
-    [verifications, setVerifications, setUsers, setVehicles]
+    [verifications, setVerifications, setUsers, setVehicles, refresh]
   );
 
   const toggleUserSuspension = useCallback(
@@ -359,6 +359,7 @@ export function useAdminStore() {
     verifications,
     users,
     settings,
+    refresh,
     addBooking,
     updateBookingAction,
     markPayoutSettled,

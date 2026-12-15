@@ -214,6 +214,7 @@ export async function GET() {
         documentCode: v.plate,
         expiryDate: docs[0]?.expires_at ?? 'Por verificar',
         submittedAt: String(v.created_at ?? '').slice(0, 10),
+        dailyRateUsd: Number(v.daily_rate_usd ?? 0),
         status: mapKycStatus(
           v.status === 'approved'
             ? 'approved'
