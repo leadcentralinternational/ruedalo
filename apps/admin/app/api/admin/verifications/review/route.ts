@@ -41,6 +41,7 @@ export async function POST(request: Request) {
       kind?: 'identidad' | 'vehiculo';
       decision?: 'verificado' | 'rechazado';
       reviewerNote?: string;
+      documentId?: string;
     };
 
     if (!body.itemId || !body.kind || !body.decision) {
@@ -51,6 +52,76 @@ export async function POST(request: Request) {
     const now = new Date().toISOString();
 
     if (body.kind === 'identidad') {
+      if (body.documentId) {
+        const { data: updatedDoc } = await adminClient
+          .from('kyc_documents')
+          .update({
+            status: approved ? 'approved' : 'rejected',
+            reviewed_by: adminRow.id,
+            reviewed_at: now,
+          })
+          .eq('id', body.documentId)
+          .eq('user_id', body.itemId)
+          .select('doc_type')
+          .maybeSingle();
+
+        const { data: allDocs } = await adminClient
+          .from('kyc_documents')
+          .select('doc_type, status, created_at')
+          .eq('user_id', body.itemId)
+          .order('created_at', { ascending: false });
+
+        const latestByType = new Map<string, string>();
+        for (const d of allDocs ?? []) {
+          if (!latestByType.has(d.doc_type)) {
+            latestByType.set(d.doc_type, d.status);
+          }
+        }
+        const statuses = Array.from(latestByType.values());
+        const hasRejected = statuses.includes('rejected');
+        const requiredDocs = ['id_front', 'license_front', 'selfie_with_id'];
+        const allApproved =
+          requiredDocs.every((req) => latestByType.get(req) === 'approved') ||
+          (statuses.length >= 3 && statuses.every((s) => s === 'approved'));
+
+        const nextClientStatus = hasRejected
+          ? 'rejected'
+          : allApproved
+            ? 'approved'
+            : 'pending_review';
+
+        await adminClient
+          .from('clients')
+          .update({
+            kyc_status: nextClientStatus,
+            kyc_rejection_reason: hasRejected
+              ? body.reviewerNote ?? 'Uno o más documentos requieren corrección.'
+              : null,
+            updated_at: now,
+          })
+          .eq('id', body.itemId);
+
+        if (!approved) {
+          await adminClient.from('notifications').insert({
+            user_id: body.itemId,
+            type: 'kyc_rejected',
+            title: `Actualización requerida (${updatedDoc?.doc_type ?? 'documento'})`,
+            body: body.reviewerNote ?? 'Por favor vuelve a subir este documento en Mi Perfil.',
+            link_url: '/perfil',
+          });
+        } else if (nextClientStatus === 'approved') {
+          await adminClient.from('notifications').insert({
+            user_id: body.itemId,
+            type: 'kyc_approved',
+            title: '¡Felicidades! Validación aprobada',
+            body: '¡Felicidades! Todos tus documentos han sido aprobados. Ya puedes reservar o publicar vehículos.',
+            link_url: '/perfil',
+          });
+        }
+
+        return NextResponse.json({ ok: true, status: nextClientStatus });
+      }
+
       await adminClient
         .from('clients')
         .update({
@@ -81,6 +152,72 @@ export async function POST(request: Request) {
         link_url: '/perfil',
       });
     } else {
+      if (body.documentId) {
+        const { data: updatedVehDoc } = await adminClient
+          .from('vehicle_documents')
+          .update({
+            status: approved ? 'approved' : 'rejected',
+            reviewed_by: adminRow.id,
+            reviewed_at: now,
+          })
+          .eq('id', body.documentId)
+          .eq('vehicle_id', body.itemId)
+          .select('doc_type')
+          .maybeSingle();
+
+        const { data: allVehDocs } = await adminClient
+          .from('vehicle_documents')
+          .select('doc_type, status, created_at')
+          .eq('vehicle_id', body.itemId)
+          .order('created_at', { ascending: false });
+
+        const latestVehByType = new Map<string, string>();
+        for (const d of allVehDocs ?? []) {
+          if (!latestVehByType.has(d.doc_type)) {
+            latestVehByType.set(d.doc_type, d.status);
+          }
+        }
+        const vehStatuses = Array.from(latestVehByType.values());
+        const hasRejected = vehStatuses.includes('rejected');
+        const allApproved = vehStatuses.length > 0 && vehStatuses.every((s) => s === 'approved');
+        const nextVehStatus = hasRejected
+          ? 'rejected'
+          : allApproved
+            ? 'approved'
+            : 'pending_review';
+
+        const { data: vehicleRow } = await adminClient
+          .from('vehicles')
+          .update({
+            status: nextVehStatus,
+            kyv_rejection_reason: hasRejected
+              ? body.reviewerNote ?? 'Uno o más recaudos requieren actualización.'
+              : null,
+            updated_at: now,
+          })
+          .eq('id', body.itemId)
+          .select('host_id, make, model')
+          .single();
+
+        if (vehicleRow?.host_id && (!approved || nextVehStatus === 'approved')) {
+          await adminClient.from('notifications').insert({
+            user_id: vehicleRow.host_id,
+            type: nextVehStatus === 'approved' ? 'kyv_approved' : 'kyv_rejected',
+            title:
+              nextVehStatus === 'approved'
+                ? `Vehículo aprobado: ${vehicleRow.make} ${vehicleRow.model}`
+                : `Actualización requerida (${updatedVehDoc?.doc_type ?? 'documento'}) · ${vehicleRow.make} ${vehicleRow.model}`,
+            body:
+              nextVehStatus === 'approved'
+                ? '¡Felicidades! Tu vehículo ya está publicado y visible en el catálogo de RUEDALO.'
+                : body.reviewerNote ?? 'Revisa los documentos de tu vehículo.',
+            link_url: '/perfil',
+          });
+        }
+
+        return NextResponse.json({ ok: true, status: nextVehStatus });
+      }
+
       const { data: vehicleRow } = await adminClient
         .from('vehicles')
         .update({

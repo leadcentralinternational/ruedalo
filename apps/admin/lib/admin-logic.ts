@@ -91,8 +91,10 @@ export interface KycReviewItem {
   status: AdminDecisionStatus;
   reviewerNote?: string;
   checklist: {
+    id?: string;
     label: string;
     value: string;
+    docStatus?: string;
     fileName: string;
     bucket?: string;
     storagePath?: string;

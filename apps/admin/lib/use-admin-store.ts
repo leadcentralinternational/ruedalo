@@ -229,17 +229,45 @@ export function useAdminStore() {
     (
       itemId: string,
       decision: Extract<AdminDecisionStatus, 'verificado' | 'rechazado'>,
-      reviewerNote: string
+      reviewerNote: string,
+      documentId?: string
     ) => {
       let targetItem: KycReviewItem | undefined;
+      let computedGlobalDecision: AdminDecisionStatus = decision;
+
       setVerifications((prev) =>
         prev.map((item) => {
           if (item.id === itemId) {
             targetItem = item;
+            const nextDocStatus = decision === 'verificado' ? 'approved' : 'rejected';
+            const nextChecklist = item.checklist.map((doc) => {
+              if (!documentId || doc.id === documentId) {
+                return { ...doc, docStatus: nextDocStatus, value: nextDocStatus };
+              }
+              return doc;
+            });
+
+            if (documentId) {
+              const statuses = nextChecklist.map((d) => d.docStatus ?? d.value);
+              const hasRejected = statuses.includes('rejected');
+              const allApproved =
+                statuses.length > 0 &&
+                statuses.every((s) => s === 'approved') &&
+                (item.kind !== 'identidad' || statuses.length >= 3);
+              computedGlobalDecision = hasRejected
+                ? 'rechazado'
+                : allApproved
+                  ? 'verificado'
+                  : 'en_revision';
+            } else {
+              computedGlobalDecision = decision;
+            }
+
             return {
               ...item,
-              status: decision,
+              status: computedGlobalDecision,
               reviewerNote: reviewerNote.trim() || undefined,
+              checklist: nextChecklist,
             };
           }
           return item;
@@ -255,6 +283,7 @@ export function useAdminStore() {
             kind: targetItem.kind,
             decision,
             reviewerNote,
+            ...(documentId ? { documentId } : {}),
           }),
         });
       }
@@ -263,7 +292,7 @@ export function useAdminStore() {
         const email = targetItem.applicantEmail.toLowerCase();
         setUsers((prev) =>
           prev.map((u) =>
-            u.email.toLowerCase() === email ? { ...u, kycStatus: decision } : u
+            u.email.toLowerCase() === email ? { ...u, kycStatus: computedGlobalDecision } : u
           )
         );
       }
@@ -274,9 +303,9 @@ export function useAdminStore() {
             v.plateNumber.toUpperCase() === codePart
               ? {
                   ...v,
-                  documentStatus: decision,
+                  documentStatus: computedGlobalDecision,
                   operationalStatus:
-                    decision === 'verificado' ? 'Activo' : 'Pausado',
+                    computedGlobalDecision === 'verificado' ? 'Activo' : 'Pausado',
                 }
               : v
           )

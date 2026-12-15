@@ -148,11 +148,20 @@ export async function GET() {
       };
     });
 
-    // Cola KYC (Identidad) basada en profiles con kyc_documents o kyc_status != not_submitted
+    // Cola KYC (Identidad) basada en clients con kyc_documents o kyc_status != not_submitted
     const identityVerifications: KycReviewItem[] = profiles
       .filter((p) => p.kyc_status !== 'not_submitted' || kycDocs.some((d) => d.user_id === p.id))
       .map((p) => {
-        const docs = kycDocs.filter((d) => d.user_id === p.id);
+        const userDocs = kycDocs
+          .filter((d) => d.user_id === p.id)
+          .sort((a, b) => String(b.created_at ?? '').localeCompare(String(a.created_at ?? '')));
+        const latestByType = new Map<string, (typeof userDocs)[number]>();
+        for (const doc of userDocs) {
+          if (!latestByType.has(doc.doc_type)) {
+            latestByType.set(doc.doc_type, doc);
+          }
+        }
+        const docs = Array.from(latestByType.values());
         return {
           id: p.id,
           kind: 'identidad',
@@ -167,8 +176,10 @@ export async function GET() {
           status: mapKycStatus(p.kyc_status),
           reviewerNote: p.kyc_rejection_reason ?? undefined,
           checklist: docs.map((d) => ({
+            id: d.id,
             label: d.doc_type,
             value: d.status,
+            docStatus: d.status,
             fileName: d.storage_path.split('/').pop() ?? d.storage_path,
             bucket: 'kyc-documents',
             storagePath: d.storage_path,
@@ -179,7 +190,16 @@ export async function GET() {
     // Cola KYV (Vehículos)
     const vehicleVerifications: KycReviewItem[] = rawVehicles.map((v) => {
       const host = profileMap.get(v.host_id);
-      const docs = vehicleDocs.filter((d) => d.vehicle_id === v.id);
+      const rawVehDocs = vehicleDocs
+        .filter((d) => d.vehicle_id === v.id)
+        .sort((a, b) => String(b.created_at ?? '').localeCompare(String(a.created_at ?? '')));
+      const latestVehDocs = new Map<string, (typeof rawVehDocs)[number]>();
+      for (const doc of rawVehDocs) {
+        if (!latestVehDocs.has(doc.doc_type)) {
+          latestVehDocs.set(doc.doc_type, doc);
+        }
+      }
+      const docs = Array.from(latestVehDocs.values());
       return {
         id: v.id,
         kind: 'vehiculo',
@@ -200,8 +220,10 @@ export async function GET() {
         ),
         reviewerNote: v.kyv_rejection_reason ?? undefined,
         checklist: docs.map((d) => ({
+          id: d.id,
           label: d.doc_type,
           value: d.status,
+          docStatus: d.status,
           fileName: d.storage_path.split('/').pop() ?? d.storage_path,
           bucket: 'kyv-documents',
           storagePath: d.storage_path,
