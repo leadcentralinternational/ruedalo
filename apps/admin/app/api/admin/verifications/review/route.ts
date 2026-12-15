@@ -187,10 +187,13 @@ export async function POST(request: Request) {
         const vehStatuses = Array.from(latestVehByType.values());
         const hasRejected = vehStatuses.includes('rejected');
         const allApproved = vehStatuses.length > 0 && vehStatuses.every((s) => s === 'approved');
+        const isCounterOffer = typeof body.dailyRateUsd === 'number' && body.dailyRateUsd > 0;
         const nextVehStatus = hasRejected
           ? 'rejected'
           : allApproved
-            ? 'price_pending_host'
+            ? isCounterOffer
+              ? 'price_pending_host'
+              : 'approved'
             : 'pending_review';
 
         const vehicleUpdatePayload: Record<string, unknown> = {
@@ -200,7 +203,7 @@ export async function POST(request: Request) {
             : null,
           updated_at: now,
         };
-        if (nextVehStatus === 'price_pending_host' && typeof body.dailyRateUsd === 'number' && body.dailyRateUsd > 0) {
+        if (allApproved && isCounterOffer) {
           vehicleUpdatePayload.daily_rate_usd = body.dailyRateUsd;
         }
 
@@ -211,20 +214,24 @@ export async function POST(request: Request) {
           .select('host_id, make, model, daily_rate_usd')
           .single();
 
-        if (vehicleRow?.host_id && (!approved || nextVehStatus === 'price_pending_host')) {
+        if (vehicleRow?.host_id && (!approved || nextVehStatus === 'price_pending_host' || nextVehStatus === 'approved')) {
           const vehDocLabel = getDocTypeLabel(updatedVehDoc?.doc_type ?? 'documento');
           const assignedRate = Number(vehicleRow.daily_rate_usd ?? body.dailyRateUsd ?? 0);
           await adminClient.from('notifications').insert({
             user_id: vehicleRow.host_id,
-            type: nextVehStatus === 'price_pending_host' ? 'kyv_approved' : 'kyv_rejected',
+            type: nextVehStatus === 'rejected' ? 'kyv_rejected' : 'kyv_approved',
             title:
-              nextVehStatus === 'price_pending_host'
-                ? `Validación de vehículo aprobada: ${vehicleRow.make} ${vehicleRow.model}`
-                : `Actualización requerida (${vehDocLabel}) · ${vehicleRow.make} ${vehicleRow.model}`,
+              nextVehStatus === 'approved'
+                ? `Vehículo aprobado y publicado: ${vehicleRow.make} ${vehicleRow.model}`
+                : nextVehStatus === 'price_pending_host'
+                  ? `Contraoferta de tarifa: ${vehicleRow.make} ${vehicleRow.model} ($${assignedRate}/24h)`
+                  : `Actualización requerida (${vehDocLabel}) · ${vehicleRow.make} ${vehicleRow.model}`,
             body:
-              nextVehStatus === 'price_pending_host'
-                ? `Tu vehículo fue aprobado con una tarifa sugerida de $${assignedRate}/día. Ingresa a Mis publicaciones para aceptar y publicar.`
-                : body.reviewerNote ?? 'Revisa los documentos de tu vehículo.',
+              nextVehStatus === 'approved'
+                ? `Tu vehículo fue aprobado con la tarifa propuesta de $${assignedRate}/24h y ya está publicado.`
+                : nextVehStatus === 'price_pending_host'
+                  ? `Administración propuso una tarifa de $${assignedRate}/24h. Ingresa a Mis publicaciones para aceptar o contraofertar.`
+                  : body.reviewerNote ?? 'Revisa los documentos de tu vehículo.',
             link_url: '/perfil?tab=publicaciones',
           });
         }
@@ -232,13 +239,18 @@ export async function POST(request: Request) {
         return NextResponse.json({ ok: true, status: nextVehStatus });
       }
 
-      const nextGlobalVehStatus = approved ? 'price_pending_host' : 'rejected';
+      const isCounterOffer = approved && typeof body.dailyRateUsd === 'number' && body.dailyRateUsd > 0;
+      const nextGlobalVehStatus = !approved
+        ? 'rejected'
+        : isCounterOffer
+          ? 'price_pending_host'
+          : 'approved';
       const globalUpdatePayload: Record<string, unknown> = {
         status: nextGlobalVehStatus,
         kyv_rejection_reason: approved ? null : body.reviewerNote ?? 'Documentación rechazada.',
         updated_at: now,
       };
-      if (approved && typeof body.dailyRateUsd === 'number' && body.dailyRateUsd > 0) {
+      if (isCounterOffer) {
         globalUpdatePayload.daily_rate_usd = body.dailyRateUsd;
       }
 
@@ -263,12 +275,18 @@ export async function POST(request: Request) {
         await adminClient.from('notifications').insert({
           user_id: vehicleRow.host_id,
           type: approved ? 'kyv_approved' : 'kyv_rejected',
-          title: approved
-            ? `Validación de vehículo aprobada: ${vehicleRow.make} ${vehicleRow.model}`
-            : `Publicación rechazada: ${vehicleRow.make} ${vehicleRow.model}`,
-          body: approved
-            ? `Tu vehículo fue aprobado con una tarifa asignada de $${assignedRate}/día. Ingresa a Mis publicaciones para aceptar y publicar.`
-            : body.reviewerNote ?? 'Revisa los documentos de tu vehículo.',
+          title:
+            nextGlobalVehStatus === 'approved'
+              ? `Vehículo aprobado y publicado: ${vehicleRow.make} ${vehicleRow.model}`
+              : nextGlobalVehStatus === 'price_pending_host'
+                ? `Contraoferta de tarifa: ${vehicleRow.make} ${vehicleRow.model} ($${assignedRate}/24h)`
+                : `Publicación rechazada: ${vehicleRow.make} ${vehicleRow.model}`,
+          body:
+            nextGlobalVehStatus === 'approved'
+              ? `Tu vehículo fue aprobado con la tarifa propuesta de $${assignedRate}/24h y ya está publicado.`
+              : nextGlobalVehStatus === 'price_pending_host'
+                ? `Administración propuso una tarifa de $${assignedRate}/24h. Ingresa a Mis publicaciones para aceptar o contraofertar.`
+                : body.reviewerNote ?? 'Revisa los documentos de tu vehículo.',
           link_url: '/perfil?tab=publicaciones',
         });
       }

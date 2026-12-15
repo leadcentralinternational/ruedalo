@@ -129,6 +129,9 @@ export default function PublishCarPageClient() {
     if (!rcvDocFile) {
       validationErrors.rcvDoc = 'Adjunta la póliza RCV o seguro vigente.';
     }
+    if (!form.dailyRate || Number(form.dailyRate) < 10 || Number(form.dailyRate) > 1000) {
+      validationErrors.dailyRate = 'Ingresa una tarifa diaria válida (entre $10 y $1000 USD por 24h).';
+    }
     if (photoFiles.length < 5) {
       validationErrors.photo = 'Debes cargar al menos 5 fotos reales del vehículo.';
     }
@@ -141,7 +144,7 @@ export default function PublishCarPageClient() {
     }
 
     setIsPublishing(true);
-    const rateNum = 0;
+    const rateNum = Math.round(Number(form.dailyRate));
     const yearNum = Number(form.year);
     const seatsNum = Math.max(2, Math.min(9, Number(form.seats) || 5));
     const localVehicleId = `veh-host-${Date.now()}`;
@@ -189,8 +192,8 @@ export default function PublishCarPageClient() {
             seats: seatsNum,
             city: form.city.trim(),
             airport_delivery_available: form.airportDelivery,
-            daily_rate_usd: 0,
-            security_deposit_usd: 150,
+            daily_rate_usd: rateNum,
+            security_deposit_usd: Math.max(120, Math.round(rateNum * 2)),
             terms_accepted_at: new Date().toISOString(),
           })
           .select('id')
@@ -659,12 +662,32 @@ export default function PublishCarPageClient() {
                     </div>
 
                     <div>
-                      <span className="block text-xs font-medium text-[#0F1E36]">
-                        Tarifa diaria
-                      </span>
-                      <div className="mt-1.5 min-h-[44px] px-3.5 py-2 text-xs text-[#2B4C7E] bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg flex items-center">
-                        Asignada por RUEDALO al aprobar
-                      </div>
+                      <label
+                        htmlFor="host-rate"
+                        className="block text-xs font-medium text-[#0F1E36]"
+                      >
+                        Tarifa diaria por 24h (USD)
+                      </label>
+                      <input
+                        id="host-rate"
+                        type="number"
+                        min={10}
+                        max={1000}
+                        value={form.dailyRate}
+                        onChange={(e) =>
+                          setForm({ ...form, dailyRate: e.target.value })
+                        }
+                        className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] border border-[#CBD5E1] rounded-lg tabular-nums focus:outline-none focus:border-[#2B4C7E]"
+                      />
+                      {errors.dailyRate ? (
+                        <p role="alert" className="mt-1 text-xs text-red-700">
+                          {errors.dailyRate}
+                        </p>
+                      ) : (
+                        <p className="mt-1 text-xs text-[#64748B] tabular-nums">
+                          Recibes ${hostNetDaily}/día netos (80%) · Sujeto a validación
+                        </p>
+                      )}
                     </div>
 
                     <div>
@@ -1060,9 +1083,16 @@ export default function PublishCarPageClient() {
                       {form.fuel}
                     </p>
 
-                    <div className="mt-4 pt-4 border-t border-[#E2E8F0] flex items-center justify-between text-xs text-[#2B4C7E] font-semibold">
-                      <span>Tarifa diaria evaluada al validar</span>
-                      <span>80% neto para ti</span>
+                    <div className="mt-4 pt-4 border-t border-[#E2E8F0] flex items-baseline justify-between tabular-nums">
+                      <div>
+                        <span className="font-display text-xl font-bold text-[#0F1E36]">
+                          ${parsedRate}
+                        </span>
+                        <span className="text-xs text-[#64748B]"> / 24h</span>
+                      </div>
+                      <span className="text-xs font-semibold text-[#2B4C7E]">
+                        Tu neto: ${hostNetDaily}/día (80%)
+                      </span>
                     </div>
                   </div>
                 </div>
