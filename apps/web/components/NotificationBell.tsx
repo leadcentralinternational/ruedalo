@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { Bell, Check } from 'lucide-react';
 import { createBrowserSupabaseClient } from '@ruedalo/db';
 
@@ -16,6 +16,7 @@ interface NotificationRow {
 }
 
 export default function NotificationBell({ userId }: { userId: string }) {
+  const router = useRouter();
   const [items, setItems] = useState<NotificationRow[]>([]);
   const [open, setOpen] = useState(false);
 
@@ -60,13 +61,29 @@ export default function NotificationBell({ userId }: { userId: string }) {
     };
   }, [userId]);
 
-  const unreadCount = items.filter((n) => !n.read_at).length;
+  const unreadItems = items.filter((n) => !n.read_at);
+  const unreadCount = unreadItems.length;
 
   const markAsRead = async (id: string) => {
     const now = new Date().toISOString();
     setItems((prev) => prev.map((n) => (n.id === id ? { ...n, read_at: now } : n)));
     const supabase = createBrowserSupabaseClient();
     await supabase.from('notifications').update({ read_at: now }).eq('id', id);
+  };
+
+  const handleOpenNotification = async (item: NotificationRow) => {
+    await markAsRead(item.id);
+    setOpen(false);
+    if (item.link_url) {
+      router.push(item.link_url);
+      const hashIdx = item.link_url.indexOf('#');
+      if (hashIdx !== -1) {
+        const targetId = item.link_url.slice(hashIdx + 1);
+        setTimeout(() => {
+          document.getElementById(targetId)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }, 200);
+      }
+    }
   };
 
   return (
@@ -96,41 +113,37 @@ export default function NotificationBell({ userId }: { userId: string }) {
             </span>
           </div>
 
-          {items.length === 0 ? (
+          {unreadItems.length === 0 ? (
             <p className="px-4 py-6 text-xs text-center text-[#64748B]">
-              Aún no tienes notificaciones.
+              No tienes notificaciones pendientes.
             </p>
           ) : (
             <ul className="max-h-80 overflow-y-auto divide-y divide-[#E2E8F0]">
-              {items.map((item) => (
+              {unreadItems.map((item) => (
                 <li
                   key={item.id}
-                  className={`px-4 py-3 text-xs ${
-                    item.read_at ? 'bg-white' : 'bg-[#F0FDFA]'
-                  }`}
+                  onClick={() => void handleOpenNotification(item)}
+                  className="px-4 py-3 text-xs bg-[#F0FDFA] hover:bg-[#E6F9FD]/60 cursor-pointer transition-colors"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <p className="font-semibold text-[#0F1E36]">{item.title}</p>
-                    {!item.read_at && (
-                      <button
-                        type="button"
-                        onClick={() => void markAsRead(item.id)}
-                        title="Marcar como leída"
-                        className="text-[#0086A8] hover:text-[#0F1E36] shrink-0"
-                      >
-                        <Check className="w-3.5 h-3.5" aria-hidden="true" />
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void markAsRead(item.id);
+                      }}
+                      title="Marcar como leída"
+                      className="text-[#0086A8] hover:text-[#0F1E36] shrink-0"
+                    >
+                      <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
                   </div>
                   <p className="mt-1 text-[#64748B] leading-relaxed">{item.body}</p>
                   {item.link_url && (
-                    <Link
-                      href={item.link_url}
-                      onClick={() => setOpen(false)}
-                      className="mt-1.5 inline-block text-[11px] font-semibold text-[#2B4C7E] hover:underline"
-                    >
+                    <span className="mt-1.5 inline-block text-[11px] font-semibold text-[#2B4C7E] hover:underline">
                       Ver detalle →
-                    </Link>
+                    </span>
                   )}
                 </li>
               ))}

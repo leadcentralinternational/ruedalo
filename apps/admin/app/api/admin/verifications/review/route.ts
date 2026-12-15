@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
 import { createAdminServiceClient, createServerSupabaseClient } from '@ruedalo/db';
+import { getDocTypeLabel } from '@ruedalo/types';
 
 export async function POST(request: Request) {
   try {
@@ -103,12 +104,15 @@ export async function POST(request: Request) {
           .eq('id', body.itemId);
 
         if (!approved) {
+          const docLabel = getDocTypeLabel(updatedDoc?.doc_type ?? 'documento');
           await adminClient.from('notifications').insert({
             user_id: body.itemId,
             type: 'kyc_rejected',
-            title: `Actualización requerida (${updatedDoc?.doc_type ?? 'documento'})`,
+            title: `Actualización requerida: ${docLabel}`,
             body: body.reviewerNote ?? 'Por favor vuelve a subir este documento en Mi Perfil.',
-            link_url: '/perfil',
+            link_url: updatedDoc?.doc_type
+              ? `/perfil?doc=${updatedDoc.doc_type}#doc-${updatedDoc.doc_type}`
+              : '/perfil',
           });
         } else if (nextClientStatus === 'approved') {
           await adminClient.from('notifications').insert({
@@ -202,13 +206,14 @@ export async function POST(request: Request) {
           .single();
 
         if (vehicleRow?.host_id && (!approved || nextVehStatus === 'approved')) {
+          const vehDocLabel = getDocTypeLabel(updatedVehDoc?.doc_type ?? 'documento');
           await adminClient.from('notifications').insert({
             user_id: vehicleRow.host_id,
             type: nextVehStatus === 'approved' ? 'kyv_approved' : 'kyv_rejected',
             title:
               nextVehStatus === 'approved'
                 ? `Vehículo aprobado: ${vehicleRow.make} ${vehicleRow.model}`
-                : `Actualización requerida (${updatedVehDoc?.doc_type ?? 'documento'}) · ${vehicleRow.make} ${vehicleRow.model}`,
+                : `Actualización requerida (${vehDocLabel}) · ${vehicleRow.make} ${vehicleRow.model}`,
             body:
               nextVehStatus === 'approved'
                 ? '¡Felicidades! Tu vehículo ya está publicado y visible en el catálogo de RUEDALO.'

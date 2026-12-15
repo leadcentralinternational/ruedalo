@@ -47,3 +47,17 @@ export interface HealthCheckResult {
   timestamp: string;
   detail?: string;
 }
+
+const DOC_TYPE_LABELS: Record<string, string> = {
+  id_front: 'Documento de identidad (Cédula o Pasaporte)',
+  id_back: 'Documento de identidad (Reverso)',
+  license_front: 'Licencia de conducir vigente',
+  license_back: 'Licencia de conducir (Reverso)',
+  selfie_with_id: 'Certificado médico vial y selfie biométrica',
+  ownership_title: 'Título de propiedad / Registro INTT',
+  rcv_policy: 'Póliza RCV / Seguro vigente',
+};
+
+export function getDocTypeLabel(docType: string): string {
+  return DOC_TYPE_LABELS[docType] ?? docType;
+}
