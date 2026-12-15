@@ -35,6 +35,7 @@ export interface Vehicle {
   fuel: FuelType;
   mileagePolicy: string;
   imageUrl: string;
+  images?: string[];
   hostName: string;
   hostId?: string;
   hostTrips: number;

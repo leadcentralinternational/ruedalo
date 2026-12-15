@@ -43,6 +43,7 @@ export async function POST(request: Request) {
       decision?: 'verificado' | 'rechazado';
       reviewerNote?: string;
       documentId?: string;
+      dailyRateUsd?: number;
     };
 
     if (!body.itemId || !body.kind || !body.decision) {
@@ -189,51 +190,63 @@ export async function POST(request: Request) {
         const nextVehStatus = hasRejected
           ? 'rejected'
           : allApproved
-            ? 'approved'
+            ? 'price_pending_host'
             : 'pending_review';
+
+        const vehicleUpdatePayload: Record<string, unknown> = {
+          status: nextVehStatus,
+          kyv_rejection_reason: hasRejected
+            ? body.reviewerNote ?? 'Uno o más recaudos requieren actualización.'
+            : null,
+          updated_at: now,
+        };
+        if (nextVehStatus === 'price_pending_host' && typeof body.dailyRateUsd === 'number' && body.dailyRateUsd > 0) {
+          vehicleUpdatePayload.daily_rate_usd = body.dailyRateUsd;
+        }
 
         const { data: vehicleRow } = await adminClient
           .from('vehicles')
-          .update({
-            status: nextVehStatus,
-            kyv_rejection_reason: hasRejected
-              ? body.reviewerNote ?? 'Uno o más recaudos requieren actualización.'
-              : null,
-            updated_at: now,
-          })
+          .update(vehicleUpdatePayload)
           .eq('id', body.itemId)
-          .select('host_id, make, model')
+          .select('host_id, make, model, daily_rate_usd')
           .single();
 
-        if (vehicleRow?.host_id && (!approved || nextVehStatus === 'approved')) {
+        if (vehicleRow?.host_id && (!approved || nextVehStatus === 'price_pending_host')) {
           const vehDocLabel = getDocTypeLabel(updatedVehDoc?.doc_type ?? 'documento');
+          const assignedRate = Number(vehicleRow.daily_rate_usd ?? body.dailyRateUsd ?? 0);
           await adminClient.from('notifications').insert({
             user_id: vehicleRow.host_id,
-            type: nextVehStatus === 'approved' ? 'kyv_approved' : 'kyv_rejected',
+            type: nextVehStatus === 'price_pending_host' ? 'kyv_approved' : 'kyv_rejected',
             title:
-              nextVehStatus === 'approved'
-                ? `Vehículo aprobado: ${vehicleRow.make} ${vehicleRow.model}`
+              nextVehStatus === 'price_pending_host'
+                ? `Validación de vehículo aprobada: ${vehicleRow.make} ${vehicleRow.model}`
                 : `Actualización requerida (${vehDocLabel}) · ${vehicleRow.make} ${vehicleRow.model}`,
             body:
-              nextVehStatus === 'approved'
-                ? '¡Felicidades! Tu vehículo ya está publicado y visible en el catálogo de RUEDALO.'
+              nextVehStatus === 'price_pending_host'
+                ? `Tu vehículo fue aprobado con una tarifa sugerida de $${assignedRate}/día. Ingresa a Mis publicaciones para aceptar y publicar.`
                 : body.reviewerNote ?? 'Revisa los documentos de tu vehículo.',
-            link_url: '/perfil',
+            link_url: '/perfil?tab=publicaciones',
           });
         }
 
         return NextResponse.json({ ok: true, status: nextVehStatus });
       }
 
+      const nextGlobalVehStatus = approved ? 'price_pending_host' : 'rejected';
+      const globalUpdatePayload: Record<string, unknown> = {
+        status: nextGlobalVehStatus,
+        kyv_rejection_reason: approved ? null : body.reviewerNote ?? 'Documentación rechazada.',
+        updated_at: now,
+      };
+      if (approved && typeof body.dailyRateUsd === 'number' && body.dailyRateUsd > 0) {
+        globalUpdatePayload.daily_rate_usd = body.dailyRateUsd;
+      }
+
       const { data: vehicleRow } = await adminClient
         .from('vehicles')
-        .update({
-          status: approved ? 'approved' : 'rejected',
-          kyv_rejection_reason: approved ? null : body.reviewerNote ?? 'Documentación rechazada.',
-          updated_at: now,
-        })
+        .update(globalUpdatePayload)
         .eq('id', body.itemId)
-        .select('host_id, make, model')
+        .select('host_id, make, model, daily_rate_usd')
         .single();
 
       await adminClient
@@ -246,16 +259,17 @@ export async function POST(request: Request) {
         .eq('vehicle_id', body.itemId);
 
       if (vehicleRow?.host_id) {
+        const assignedRate = Number(vehicleRow.daily_rate_usd ?? body.dailyRateUsd ?? 0);
         await adminClient.from('notifications').insert({
           user_id: vehicleRow.host_id,
           type: approved ? 'kyv_approved' : 'kyv_rejected',
           title: approved
-            ? `Vehículo aprobado: ${vehicleRow.make} ${vehicleRow.model}`
+            ? `Validación de vehículo aprobada: ${vehicleRow.make} ${vehicleRow.model}`
             : `Publicación rechazada: ${vehicleRow.make} ${vehicleRow.model}`,
           body: approved
-            ? '¡Felicidades! Tu vehículo ya está publicado y visible en el catálogo de RUEDALO.'
+            ? `Tu vehículo fue aprobado con una tarifa asignada de $${assignedRate}/día. Ingresa a Mis publicaciones para aceptar y publicar.`
             : body.reviewerNote ?? 'Revisa los documentos de tu vehículo.',
-          link_url: '/perfil',
+          link_url: '/perfil?tab=publicaciones',
         });
       }
     }
