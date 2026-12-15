@@ -81,6 +81,7 @@ export default function ProfilePageClient() {
   const [profileError, setProfileError] = useState<string | null>(null);
   const [savedNotice, setSavedNotice] = useState(false);
   const [vehicleActionBusyId, setVehicleActionBusyId] = useState<string | null>(null);
+  const [counterOfferInputs, setCounterOfferInputs] = useState<Record<string, string>>({});
 
   const [dbKycStatus, setDbKycStatus] = useState<string>('not_submitted');
   const [dbKycReason, setDbKycReason] = useState<string | null>(null);
@@ -237,6 +238,35 @@ export default function ProfilePageClient() {
       if (!error) {
         setMyVehicles((prev) =>
           prev.map((v) => (v.id === vehicleId ? { ...v, status: nextStatus } : v))
+        );
+      }
+    } finally {
+      setVehicleActionBusyId(null);
+    }
+  };
+
+  const handleHostCounterOffer = async (vehicleId: string) => {
+    const raw = Number(counterOfferInputs[vehicleId] ?? 0);
+    if (Number.isNaN(raw) || raw < 10) return;
+    setVehicleActionBusyId(vehicleId);
+    try {
+      const supabase = createBrowserSupabaseClient();
+      const { error } = await supabase
+        .from('vehicles')
+        .update({
+          daily_rate_usd: Math.round(raw),
+          status: 'pending_review',
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', vehicleId)
+        .eq('host_id', user.id);
+      if (!error) {
+        setMyVehicles((prev) =>
+          prev.map((v) =>
+            v.id === vehicleId
+              ? { ...v, daily_rate_usd: Math.round(raw), status: 'pending_review' }
+              : v
+          )
         );
       }
     } finally {
@@ -552,12 +582,12 @@ export default function ProfilePageClient() {
                         </div>
 
                         {veh.status === 'price_pending_host' && (
-                          <div className="rounded-lg border border-[#00B4D8]/30 bg-[#F0FDFA] p-3 space-y-2">
+                          <div className="rounded-lg border border-[#00B4D8]/30 bg-[#F0FDFA] p-3 space-y-2.5">
                             <p className="text-xs text-[#0F1E36]">
-                              <strong>Validación de vehículo aprobada.</strong> Tarifa diaria sugerida:{' '}
-                              <strong>${veh.daily_rate_usd}/día</strong>.
+                              <strong>Contraoferta de tarifa por 24h:</strong>{' '}
+                              <strong>${veh.daily_rate_usd}/día</strong>. Puedes aceptarla o enviar una contraoferta a administración.
                             </p>
-                            <div className="flex flex-wrap gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
                               <button
                                 type="button"
                                 disabled={vehicleActionBusyId === veh.id}
@@ -566,13 +596,35 @@ export default function ProfilePageClient() {
                               >
                                 Aceptar y publicar
                               </button>
+                              <input
+                                type="number"
+                                min={10}
+                                max={1000}
+                                value={counterOfferInputs[veh.id] ?? ''}
+                                onChange={(e) =>
+                                  setCounterOfferInputs((prev) => ({
+                                    ...prev,
+                                    [veh.id]: e.target.value,
+                                  }))
+                                }
+                                placeholder="Tu contraoferta USD"
+                                className="w-36 min-h-[34px] rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-1 text-xs font-semibold text-[#0F1E36]"
+                              />
+                              <button
+                                type="button"
+                                disabled={vehicleActionBusyId === veh.id || Number(counterOfferInputs[veh.id] ?? 0) < 10}
+                                onClick={() => void handleHostCounterOffer(veh.id)}
+                                className="min-h-[34px] px-3.5 py-1.5 rounded-lg border border-[#2B4C7E] bg-white hover:bg-[#F8FAFC] text-[#2B4C7E] text-xs font-semibold transition-colors disabled:opacity-50"
+                              >
+                                Contraofertar
+                              </button>
                               <button
                                 type="button"
                                 disabled={vehicleActionBusyId === veh.id}
                                 onClick={() => void handleVehicleStatusChange(veh.id, 'paused')}
-                                className="min-h-[34px] px-3.5 py-1.5 rounded-lg border border-[#CBD5E1] bg-white hover:bg-[#FEF2F2] text-[#B91C1C] text-xs font-semibold transition-colors disabled:opacity-50"
+                                className="min-h-[34px] px-3 py-1.5 rounded-lg border border-[#CBD5E1] bg-white hover:bg-[#FEF2F2] text-[#B91C1C] text-xs font-semibold transition-colors disabled:opacity-50"
                               >
-                                No aceptar (pausar)
+                                Pausar
                               </button>
                             </div>
                           </div>

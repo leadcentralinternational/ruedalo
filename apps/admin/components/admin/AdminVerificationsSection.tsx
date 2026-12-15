@@ -42,6 +42,7 @@ export default function AdminVerificationsSection({
   const [docNotes, setDocNotes] = useState<Record<string, string>>({});
   const [docNoteErrors, setDocNoteErrors] = useState<Record<string, string>>({});
   const [dailyRateDraft, setDailyRateDraft] = useState<string>('');
+  const [priceDecisionMode, setPriceDecisionMode] = useState<'approve_proposed' | 'counter_offer'>('approve_proposed');
   const [dailyRateError, setDailyRateError] = useState<string | null>(null);
   const [openingDocPath, setOpeningDocPath] = useState<string | null>(null);
 
@@ -84,29 +85,41 @@ export default function AdminVerificationsSection({
     onSelectItemId(item.id);
     setNoteDraft(item.reviewerNote ?? '');
     setNoteError(null);
+    setPriceDecisionMode('approve_proposed');
     setDailyRateDraft(item.dailyRateUsd && item.dailyRateUsd > 0 ? String(item.dailyRateUsd) : '');
     setDailyRateError(null);
   };
 
+  const resolveVehicleRatePayload = (): { ok: boolean; counterOfferUsd?: number } => {
+    if (!activeItem || activeItem.kind !== 'vehiculo') return { ok: true };
+    if (priceDecisionMode === 'approve_proposed') {
+      if (!activeItem.dailyRateUsd || activeItem.dailyRateUsd < 10) {
+        setDailyRateError('El anfitrión no propuso una tarifa válida; envía una contraoferta.');
+        return { ok: false };
+      }
+      setDailyRateError(null);
+      return { ok: true };
+    }
+    const candidate = Number(dailyRateDraft);
+    if (Number.isNaN(candidate) || candidate < 10) {
+      setDailyRateError('Ingresa una contraoferta válida (mínimo $10 USD por 24h).');
+      return { ok: false };
+    }
+    setDailyRateError(null);
+    return { ok: true, counterOfferUsd: candidate };
+  };
+
   const handleDocApprove = (docId: string) => {
     if (!activeItem) return;
-    let parsedRate: number | undefined;
-    if (activeItem.kind === 'vehiculo') {
-      const candidate = Number(dailyRateDraft || activeItem.dailyRateUsd || 0);
-      if (Number.isNaN(candidate) || candidate < 10) {
-        setDailyRateError('Asigna una tarifa diaria válida (mínimo $10 USD) antes de aprobar.');
-        return;
-      }
-      parsedRate = candidate;
-      setDailyRateError(null);
-    }
+    const rateCheck = resolveVehicleRatePayload();
+    if (!rateCheck.ok) return;
     const perDocNote = (docNotes[docId] ?? '').trim();
     onReviewDecision(
       activeItem.id,
       'verificado',
       perDocNote || 'Documento aprobado por operaciones.',
       docId,
-      parsedRate
+      rateCheck.counterOfferUsd
     );
     setDocNoteErrors((prev) => {
       const next = { ...prev };
@@ -135,22 +148,14 @@ export default function AdminVerificationsSection({
 
   const handleApprove = () => {
     if (!activeItem) return;
-    let parsedRate: number | undefined;
-    if (activeItem.kind === 'vehiculo') {
-      const candidate = Number(dailyRateDraft || activeItem.dailyRateUsd || 0);
-      if (Number.isNaN(candidate) || candidate < 10) {
-        setDailyRateError('Asigna una tarifa diaria válida (mínimo $10 USD) para aprobar el vehículo.');
-        return;
-      }
-      parsedRate = candidate;
-      setDailyRateError(null);
-    }
+    const rateCheck = resolveVehicleRatePayload();
+    if (!rateCheck.ok) return;
     onReviewDecision(
       activeItem.id,
       'verificado',
       noteDraft.trim() || 'Documentación validada y aprobada por operaciones.',
       undefined,
-      parsedRate
+      rateCheck.counterOfferUsd
     );
     setNoteError(null);
   };
@@ -465,29 +470,72 @@ export default function AdminVerificationsSection({
               {/* Reviewer note + decision controls */}
               <div className="pt-2 space-y-3">
                 {activeItem.kind === 'vehiculo' && (
-                  <div className="rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] p-4 space-y-2">
-                    <label
-                      htmlFor="kyv-daily-rate"
-                      className="block text-xs font-semibold text-[#0F1E36]"
-                    >
-                      Tarifa diaria asignada por RUEDALO (USD / día)
-                    </label>
-                    <input
-                      id="kyv-daily-rate"
-                      type="number"
-                      min={10}
-                      max={1000}
-                      value={dailyRateDraft || (activeItem.dailyRateUsd && activeItem.dailyRateUsd > 0 ? String(activeItem.dailyRateUsd) : '')}
-                      onChange={(e) => {
-                        setDailyRateDraft(e.target.value);
-                        if (dailyRateError) setDailyRateError(null);
-                      }}
-                      placeholder="Ej. 65"
-                      className="w-full sm:w-48 min-h-[40px] rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-sm font-semibold text-[#0F1E36] focus:outline-none focus:border-[#00B4D8]"
-                    />
-                    <p className="text-[11px] text-[#64748B]">
-                      Al aprobar, el anfitrión recibirá una notificación con esta tarifa para aceptar y publicar.
-                    </p>
+                  <div className="rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] p-4 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-[#0F1E36]">
+                        Validación de tarifa por 24h
+                      </span>
+                      <span className="text-xs font-bold text-[#0086A8] tabular-nums">
+                        Propuesta del anfitrión: ${activeItem.dailyRateUsd ?? 0}/día
+                      </span>
+                    </div>
+
+                    <div className="space-y-2 text-xs text-[#0F1E36]">
+                      <label className="flex items-center gap-2 cursor-pointer">
+                        <input
+                          type="radio"
+                          name="kyv-price-mode"
+                          checked={priceDecisionMode === 'approve_proposed'}
+                          onChange={() => {
+                            setPriceDecisionMode('approve_proposed');
+                            setDailyRateError(null);
+                          }}
+                        />
+                        <span>
+                          <strong>Aprobar tarifa propuesta</strong> (${activeItem.dailyRateUsd ?? 0}/día) y publicar directamente
+                        </span>
+                      </label>
+
+                      <label className="flex items-center gap-2 cursor-pointer">
+                        <input
+                          type="radio"
+                          name="kyv-price-mode"
+                          checked={priceDecisionMode === 'counter_offer'}
+                          onChange={() => {
+                            setPriceDecisionMode('counter_offer');
+                            setDailyRateError(null);
+                          }}
+                        />
+                        <span>
+                          <strong>Enviar contraoferta</strong> al anfitrión para su aprobación
+                        </span>
+                      </label>
+                    </div>
+
+                    {priceDecisionMode === 'counter_offer' && (
+                      <div className="pt-1">
+                        <label
+                          htmlFor="kyv-daily-rate"
+                          className="block text-[11px] font-semibold text-[#0F1E36]"
+                        >
+                          Nueva tarifa contraoferta (USD / 24h)
+                        </label>
+                        <input
+                          id="kyv-daily-rate"
+                          type="number"
+                          min={10}
+                          max={1000}
+                          value={dailyRateDraft}
+                          onChange={(e) => {
+                            setDailyRateDraft(e.target.value);
+                            if (dailyRateError) setDailyRateError(null);
+                          }}
+                          placeholder="Ej. 65"
+                          className="mt-1 w-full sm:w-48 min-h-[38px] rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-sm font-semibold text-[#0F1E36] focus:outline-none focus:border-[#00B4D8]"
+                        />
+                      </div>
+                    )}
+
                     {dailyRateError && (
                       <p className="text-xs text-[#B91C1C]">{dailyRateError}</p>
                     )}
