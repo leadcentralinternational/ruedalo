@@ -143,6 +143,7 @@ export default function PublishCarPageClient() {
       return;
     }
 
+    const normalizedPlate = plate.trim().toUpperCase();
     setIsPublishing(true);
     const rateNum = Math.round(Number(form.dailyRate));
     const yearNum = Number(form.year);
@@ -153,6 +154,19 @@ export default function PublishCarPageClient() {
     const uploadedPhotos: { objectKey: string; publicUrl: string }[] = [];
 
     try {
+      const supabasePre = createBrowserSupabaseClient();
+      const { data: existingPlate } = await supabasePre
+        .from('vehicles')
+        .select('id')
+        .eq('plate', normalizedPlate)
+        .maybeSingle();
+
+      if (existingPlate) {
+        setErrors({ plate: 'Ya existe un vehículo registrado con esta placa en el sistema.' });
+        setIsPublishing(false);
+        return;
+      }
+
       for (const file of photoFiles) {
         const uploaded = await uploadVehiclePhotoToR2({
           vehicleId: localVehicleId,
@@ -283,7 +297,6 @@ export default function PublishCarPageClient() {
       isUserListed: true,
     };
 
-    publishVehicle(newVehicle);
     setPublishedVehicle(newVehicle);
     setErrors({});
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -393,36 +406,27 @@ export default function PublishCarPageClient() {
                 </div>
                 <div>
                   <p className="text-xs font-semibold text-[#2B4C7E]">
-                    Publicación activa
+                    En revisión (máx. 24 horas)
                   </p>
                   <h2 className="mt-1 font-display text-2xl font-bold text-[#0F1E36]">
-                    {publishedVehicle.title} {publishedVehicle.year} ya está
-                    disponible
+                    {publishedVehicle.title} {publishedVehicle.year} enviado a validación
                   </h2>
                   <p className="mt-2 text-sm text-[#64748B] leading-relaxed">
-                    Tu vehículo ya aparece en el catálogo de{' '}
-                    <span className="font-medium text-[#0F1E36]">
-                      {publishedVehicle.city}
-                    </span>{' '}
-                    por{' '}
+                    Tu publicación está en estado de revisión. Nuestro equipo verificará los documentos y la tarifa propuesta de{' '}
                     <span className="font-medium text-[#0F1E36] tabular-nums">
-                      ${publishedVehicle.dailyRate}/día
+                      ${publishedVehicle.dailyRate}/24h
                     </span>{' '}
-                    (recibes{' '}
-                    <span className="font-medium text-[#0F1E36] tabular-nums">
-                      ${Math.round(publishedVehicle.dailyRate * 0.8)}/día
-                    </span>{' '}
-                    netos).
+                    en un plazo máximo de <strong>24 horas</strong> y te avisaremos mediante notificación del sistema cuando finalice el proceso.
                   </p>
                 </div>
               </div>
 
               <div className="mt-8 flex flex-col sm:flex-row gap-3">
                 <Link
-                  href="/explorar"
+                  href="/perfil?tab=carros"
                   className="min-h-[46px] px-6 py-3 rounded-xl bg-[#0F1E36] text-white text-sm font-semibold hover:bg-[#2B4C7E] transition-colors inline-flex items-center justify-center gap-2"
                 >
-                  <span>Ver en el catálogo</span>
+                  <span>Ir a Validación de carros</span>
                   <ArrowRight className="w-4 h-4" aria-hidden="true" />
                 </Link>
                 <button

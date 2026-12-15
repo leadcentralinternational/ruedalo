@@ -232,7 +232,7 @@ export async function POST(request: Request) {
                 : nextVehStatus === 'price_pending_host'
                   ? `Administración propuso una tarifa de $${assignedRate}/24h. Ingresa a Mis publicaciones para aceptar o contraofertar.`
                   : body.reviewerNote ?? 'Revisa los documentos de tu vehículo.',
-            link_url: '/perfil?tab=publicaciones',
+            link_url: '/perfil?tab=carros',
           });
         }
 
@@ -287,7 +287,7 @@ export async function POST(request: Request) {
               : nextGlobalVehStatus === 'price_pending_host'
                 ? `Administración propuso una tarifa de $${assignedRate}/24h. Ingresa a Mis publicaciones para aceptar o contraofertar.`
                 : body.reviewerNote ?? 'Revisa los documentos de tu vehículo.',
-          link_url: '/perfil?tab=publicaciones',
+          link_url: '/perfil?tab=carros',
         });
       }
     }

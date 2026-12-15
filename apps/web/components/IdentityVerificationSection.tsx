@@ -96,6 +96,12 @@ export default function IdentityVerificationSection({
   const docStatus = resolveStepStatus('id_front', identity.document.status);
   const licStatus = resolveStepStatus('license_front', identity.license.status);
   const selfieStatus = resolveStepStatus('selfie_with_id', identity.medicalSelfie.status);
+  const phoneDone = dbKycStatus === 'approved' || identity.phone.status !== 'pendiente';
+  const effectiveCompleted =
+    dbKycStatus === 'approved'
+      ? progress.total
+      : [phoneDone, docStatus !== 'pendiente', licStatus !== 'pendiente', selfieStatus !== 'pendiente'].filter(Boolean).length;
+  const effectivePercent = Math.round((effectiveCompleted / progress.total) * 100);
   const isDocRejected = dbDocStatuses?.['id_front'] === 'rejected';
   const isLicRejected = dbDocStatuses?.['license_front'] === 'rejected';
   const isSelfieRejected = dbDocStatuses?.['selfie_with_id'] === 'rejected';
@@ -386,7 +392,7 @@ export default function IdentityVerificationSection({
           >
             {dbKycStatus === 'approved'
               ? `${progress.total} de ${progress.total} aprobados (100%)`
-              : `${progress.completed} de ${progress.total} enviados (${progress.percent}%)`}
+              : `${effectiveCompleted} de ${progress.total} enviados (${effectivePercent}%)`}
           </div>
         </div>
         <div
@@ -395,7 +401,7 @@ export default function IdentityVerificationSection({
         >
           <div
             className="h-full bg-[#00B4D8] transition-all duration-300"
-            style={{ width: `${progress.percent}%` }}
+            style={{ width: `${effectivePercent}%` }}
           />
         </div>
       </div>
