@@ -76,12 +76,13 @@ export default function NotificationBell({ userId }: { userId: string }) {
     setOpen(false);
     if (item.link_url) {
       router.push(item.link_url);
+      router.refresh();
       const hashIdx = item.link_url.indexOf('#');
       if (hashIdx !== -1) {
         const targetId = item.link_url.slice(hashIdx + 1);
         setTimeout(() => {
           document.getElementById(targetId)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        }, 200);
+        }, 250);
       }
     }
   };

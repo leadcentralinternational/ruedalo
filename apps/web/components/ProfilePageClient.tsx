@@ -2,9 +2,10 @@
 
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { createBrowserSupabaseClient } from '@ruedalo/db';
 import { getDocTypeLabel } from '@ruedalo/types';
+import { uploadPrivateKyvDocument } from '@/lib/storage-client';
 import {
   LogOut,
   ShieldCheck,
@@ -14,6 +15,7 @@ import {
   CheckCircle2,
   Clock,
   FileText,
+  Upload,
 } from 'lucide-react';
 import Navbar from '@/components/Navbar';
 import Footer from '@/components/Footer';
@@ -49,10 +51,22 @@ interface DbMyVehicle {
   city: string;
   daily_rate_usd: number;
   status: string;
+  kyv_rejection_reason: string | null;
+}
+
+interface DbVehicleDoc {
+  id: string;
+  vehicle_id: string;
+  doc_type: string;
+  storage_path: string;
+  status: string;
+  reviewer_note: string | null;
+  created_at: string;
 }
 
 export default function ProfilePageClient() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const {
     user,
     identity,
@@ -87,6 +101,10 @@ export default function ProfilePageClient() {
   const [dbKycReason, setDbKycReason] = useState<string | null>(null);
   const [dbKycDocs, setDbKycDocs] = useState<DbKycDoc[]>([]);
   const [myVehicles, setMyVehicles] = useState<DbMyVehicle[]>([]);
+  const [myVehicleDocs, setMyVehicleDocs] = useState<Record<string, DbVehicleDoc[]>>({});
+  const [kyvResendFiles, setKyvResendFiles] = useState<Record<string, File | null>>({});
+  const [kyvResendBusy, setKyvResendBusy] = useState<string | null>(null);
+  const [kyvToast, setKyvToast] = useState<string | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
 
   useEffect(() => {
@@ -109,7 +127,7 @@ export default function ProfilePageClient() {
           .order('created_at', { ascending: false }),
         supabase
           .from('vehicles')
-          .select('id, make, model, year, plate, city, daily_rate_usd, status')
+          .select('id, make, model, year, plate, city, daily_rate_usd, status, kyv_rejection_reason')
           .eq('host_id', user.id)
           .order('created_at', { ascending: false }),
       ]);
@@ -135,7 +153,29 @@ export default function ProfilePageClient() {
         }
         setDbKycDocs(Array.from(deduped.values()));
       }
-      if (vehRes.data) setMyVehicles(vehRes.data as DbMyVehicle[]);
+      if (vehRes.data) {
+        const vehList = vehRes.data as DbMyVehicle[];
+        setMyVehicles(vehList);
+        if (vehList.length > 0) {
+          const { data: vDocs } = await supabase
+            .from('vehicle_documents')
+            .select('id, vehicle_id, doc_type, storage_path, status, reviewer_note, created_at')
+            .in('vehicle_id', vehList.map((v) => v.id))
+            .order('created_at', { ascending: false });
+          if (active && vDocs) {
+            const grouped: Record<string, DbVehicleDoc[]> = {};
+            const seen = new Set<string>();
+            for (const vd of vDocs as DbVehicleDoc[]) {
+              const key = `${vd.vehicle_id}:${vd.doc_type}`;
+              if (seen.has(key)) continue;
+              seen.add(key);
+              if (!grouped[vd.vehicle_id]) grouped[vd.vehicle_id] = [];
+              grouped[vd.vehicle_id].push(vd);
+            }
+            setMyVehicleDocs(grouped);
+          }
+        }
+      }
     };
 
     void loadDbProfileData();
@@ -155,23 +195,23 @@ export default function ProfilePageClient() {
   const pendingDbDocs = dbKycDocs.filter((d) => d.status === 'pending_review');
   const rejectedDbDocs = dbKycDocs.filter((d) => d.status === 'rejected');
 
+  const tabQuery = searchParams.get('tab');
+  const docQuery = searchParams.get('doc');
+
   useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const params = new URLSearchParams(window.location.search);
-    const tabParam = params.get('tab');
-    if (tabParam === 'publicaciones' || tabParam === 'carros' || tabParam === 'datos' || tabParam === 'identidad') {
-      setActiveTab(tabParam);
+    if (tabQuery === 'publicaciones' || tabQuery === 'carros' || tabQuery === 'datos' || tabQuery === 'identidad') {
+      setActiveTab(tabQuery);
     }
-    const docParam = params.get('doc');
+    if (typeof window === 'undefined') return;
     const hash = window.location.hash;
-    const targetId = docParam ? `doc-${docParam}` : hash.startsWith('#doc-') ? hash.slice(1) : null;
+    const targetId = docQuery ? `doc-${docQuery}` : hash.startsWith('#doc-') ? hash.slice(1) : null;
     if (targetId) {
       setActiveTab('identidad');
       setTimeout(() => {
         document.getElementById(targetId)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       }, 250);
     }
-  }, [dbKycDocs.length]);
+  }, [tabQuery, docQuery, dbKycDocs.length]);
 
   const identityProgress = computeIdentityProgress(identity);
 
@@ -273,6 +313,46 @@ export default function ProfilePageClient() {
       setVehicleActionBusyId(null);
     }
   };
+
+  const handleResendVehicleDoc = async (
+    vehicleId: string,
+    docType: 'ownership_title' | 'rcv_policy'
+  ) => {
+    const key = `${vehicleId}:${docType}`;
+    const file = kyvResendFiles[key];
+    if (!file) return;
+    setKyvResendBusy(key);
+    setKyvToast(null);
+    try {
+      await uploadPrivateKyvDocument({
+        userId: user.id,
+        vehicleId,
+        docType,
+        file,
+      });
+      const supabase = createBrowserSupabaseClient();
+      await supabase
+        .from('vehicles')
+        .update({ status: 'pending_review', updated_at: new Date().toISOString() })
+        .eq('id', vehicleId)
+        .eq('host_id', user.id);
+      setKyvResendFiles((prev) => ({ ...prev, [key]: null }));
+      setKyvToast('¡Documento vehicular reenviado con éxito! Quedó en revisión.');
+      setReloadTick((t) => t + 1);
+    } finally {
+      setKyvResendBusy(null);
+    }
+  };
+
+  const effectiveIdentityCompleted =
+    dbKycStatus === 'approved'
+      ? identityProgress.total
+      : [
+          identity.phone.status !== 'pendiente',
+          Boolean(dbDocStatuses['id_front']),
+          Boolean(dbDocStatuses['license_front']),
+          Boolean(dbDocStatuses['selfie_with_id']),
+        ].filter(Boolean).length;
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -438,15 +518,14 @@ export default function ProfilePageClient() {
               role="tab"
               aria-selected={activeTab === 'identidad'}
               onClick={() => setActiveTab('identidad')}
-              className={`min-h-[42px] px-4 py-2 rounded-lg text-sm font-medium inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 tabular-nums ${
-                activeTab === 'identidad'
+              className={`min-h-[42px] px-4 py-2 rounded-lg text-sm font-medium inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 tabular-nums ${activeTab === 'identidad'
                   ? 'bg-[#0F1E36] text-white'
                   : 'bg-[#F8FAFC] text-[#64748B] hover:text-[#0F1E36]'
-              }`}
+                }`}
             >
               <ShieldCheck className="w-4 h-4" aria-hidden="true" />
               <span>
-                Validación de identidad ({identityProgress.completed}/
+                Validación de identidad ({effectiveIdentityCompleted}/
                 {identityProgress.total})
               </span>
             </button>
@@ -456,11 +535,10 @@ export default function ProfilePageClient() {
               role="tab"
               aria-selected={activeTab === 'publicaciones'}
               onClick={() => setActiveTab('publicaciones')}
-              className={`min-h-[42px] px-4 py-2 rounded-lg text-sm font-medium inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 tabular-nums ${
-                activeTab === 'publicaciones'
+              className={`min-h-[42px] px-4 py-2 rounded-lg text-sm font-medium inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 tabular-nums ${activeTab === 'publicaciones'
                   ? 'bg-[#0F1E36] text-white'
                   : 'bg-[#F8FAFC] text-[#64748B] hover:text-[#0F1E36]'
-              }`}
+                }`}
             >
               <Car className="w-4 h-4" aria-hidden="true" />
               <span>Mis publicaciones ({myVehicles.length})</span>
@@ -471,14 +549,13 @@ export default function ProfilePageClient() {
               role="tab"
               aria-selected={activeTab === 'carros'}
               onClick={() => setActiveTab('carros')}
-              className={`min-h-[42px] px-4 py-2 rounded-lg text-sm font-medium inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 tabular-nums ${
-                activeTab === 'carros'
+              className={`min-h-[42px] px-4 py-2 rounded-lg text-sm font-medium inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 tabular-nums ${activeTab === 'carros'
                   ? 'bg-[#0F1E36] text-white'
                   : 'bg-[#F8FAFC] text-[#64748B] hover:text-[#0F1E36]'
-              }`}
+                }`}
             >
               <Car className="w-4 h-4" aria-hidden="true" />
-              <span>Validación de carros ({vehicleVerifications.length})</span>
+              <span>Validación de carros ({myVehicles.length})</span>
             </button>
 
             <button
@@ -486,11 +563,10 @@ export default function ProfilePageClient() {
               role="tab"
               aria-selected={activeTab === 'datos'}
               onClick={() => setActiveTab('datos')}
-              className={`min-h-[42px] px-4 py-2 rounded-lg text-sm font-medium inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 ${
-                activeTab === 'datos'
+              className={`min-h-[42px] px-4 py-2 rounded-lg text-sm font-medium inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 ${activeTab === 'datos'
                   ? 'bg-[#0F1E36] text-white'
                   : 'bg-[#F8FAFC] text-[#64748B] hover:text-[#0F1E36]'
-              }`}
+                }`}
             >
               <User className="w-4 h-4" aria-hidden="true" />
               <span>Datos de cuenta</span>
@@ -557,8 +633,7 @@ export default function ProfilePageClient() {
                             </p>
                           </div>
                           <span
-                            className={`text-xs font-semibold px-2.5 py-1 rounded-full shrink-0 ${
-                              veh.status === 'approved'
+                            className={`text-xs font-semibold px-2.5 py-1 rounded-full shrink-0 ${veh.status === 'approved'
                                 ? 'bg-[#F0FDFA] text-[#0086A8]'
                                 : veh.status === 'price_pending_host'
                                   ? 'bg-[#E6F9FD] text-[#0F1E36]'
@@ -567,7 +642,7 @@ export default function ProfilePageClient() {
                                     : veh.status === 'rejected'
                                       ? 'bg-red-50 text-red-700'
                                       : 'bg-[#F1F5F9] text-[#2B4C7E]'
-                            }`}
+                              }`}
                           >
                             {veh.status === 'approved'
                               ? 'Publicado'
@@ -663,11 +738,215 @@ export default function ProfilePageClient() {
             )}
 
             {activeTab === 'carros' && (
-              <VehicleVerificationSection
-                userVehicles={customVehicles}
-                verifications={vehicleVerifications}
-                onSubmitVerification={submitVehicleVerification}
-              />
+              <div className="space-y-4">
+                <div className="flex items-center justify-between gap-4">
+                  <div>
+                    <h2 className="font-display text-lg font-bold text-[#0F1E36]">
+                      Detalle de validaciones de vehículos (KYV)
+                    </h2>
+                    <p className="text-xs text-[#64748B]">
+                      Consulta el estado de cada recaudo, responde contraofertas de tarifa y reenvía documentos observados.
+                    </p>
+                  </div>
+                  <Link
+                    href="/publicar"
+                    className="min-h-[40px] px-4 py-2 rounded-lg bg-[#00B4D8] hover:bg-[#00A2C4] text-[#0F1E36] text-xs font-semibold inline-flex items-center gap-1.5"
+                  >
+                    <span>Publicar vehículo</span>
+                    <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                  </Link>
+                </div>
+
+                {kyvToast && (
+                  <div className="rounded-xl border border-[#00B4D8]/40 bg-[#F0FDFA] p-3.5 text-xs font-semibold text-[#0086A8]">
+                    {kyvToast}
+                  </div>
+                )}
+
+                {myVehicles.length === 0 ? (
+                  <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-8 text-center text-sm text-[#64748B]">
+                    Aún no has enviado vehículos a validación.
+                  </div>
+                ) : (
+                  <div className="space-y-4">
+                    {myVehicles.map((veh) => {
+                      const docs = myVehicleDocs[veh.id] ?? [];
+                      return (
+                        <div
+                          key={veh.id}
+                          className="rounded-2xl border border-[#E2E8F0] bg-white p-5 space-y-4"
+                        >
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-[#E2E8F0]">
+                            <div>
+                              <h3 className="font-display text-base font-bold text-[#0F1E36]">
+                                {veh.make} {veh.model} ({veh.year})
+                              </h3>
+                              <p className="text-xs text-[#64748B]">
+                                Placa: {veh.plate} · {veh.city} · Tarifa actual: ${veh.daily_rate_usd}/24h
+                              </p>
+                            </div>
+                            <span
+                              className={`text-xs font-semibold px-3 py-1 rounded-full self-start sm:self-auto ${
+                                veh.status === 'approved'
+                                  ? 'bg-[#F0FDFA] text-[#0086A8]'
+                                  : veh.status === 'price_pending_host'
+                                    ? 'bg-[#E6F9FD] text-[#0F1E36]'
+                                    : veh.status === 'paused'
+                                      ? 'bg-[#FEF3C7] text-[#92400E]'
+                                      : veh.status === 'rejected'
+                                        ? 'bg-red-50 text-red-700'
+                                        : 'bg-[#F1F5F9] text-[#2B4C7E]'
+                              }`}
+                            >
+                              {veh.status === 'approved'
+                                ? 'Publicado'
+                                : veh.status === 'price_pending_host'
+                                  ? 'Contraoferta recibida'
+                                  : veh.status === 'paused'
+                                    ? 'Pausado'
+                                    : veh.status === 'rejected'
+                                      ? 'Requiere corrección'
+                                      : 'En revisión (máx. 24h)'}
+                            </span>
+                          </div>
+
+                          {veh.status === 'price_pending_host' && (
+                            <div className="rounded-xl border border-[#00B4D8]/40 bg-[#F0FDFA] p-4 space-y-2.5">
+                              <p className="text-xs text-[#0F1E36]">
+                                <strong>Contraoferta de tarifa por 24h:</strong>{' '}
+                                <strong>${veh.daily_rate_usd}/día</strong>. Puedes aceptarla para publicar de inmediato o enviar tu contraoferta.
+                              </p>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <button
+                                  type="button"
+                                  disabled={vehicleActionBusyId === veh.id}
+                                  onClick={() => void handleVehicleStatusChange(veh.id, 'approved')}
+                                  className="min-h-[36px] px-4 py-1.5 rounded-lg bg-[#0F1E36] hover:bg-[#2B4C7E] text-white text-xs font-semibold transition-colors disabled:opacity-50"
+                                >
+                                  Aceptar y publicar
+                                </button>
+                                <input
+                                  type="number"
+                                  min={10}
+                                  max={1000}
+                                  value={counterOfferInputs[veh.id] ?? ''}
+                                  onChange={(e) =>
+                                    setCounterOfferInputs((prev) => ({
+                                      ...prev,
+                                      [veh.id]: e.target.value,
+                                    }))
+                                  }
+                                  placeholder="Tu contraoferta USD"
+                                  className="w-40 min-h-[36px] rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-1 text-xs font-semibold text-[#0F1E36]"
+                                />
+                                <button
+                                  type="button"
+                                  disabled={vehicleActionBusyId === veh.id || Number(counterOfferInputs[veh.id] ?? 0) < 10}
+                                  onClick={() => void handleHostCounterOffer(veh.id)}
+                                  className="min-h-[36px] px-4 py-1.5 rounded-lg border border-[#2B4C7E] bg-white hover:bg-[#F8FAFC] text-[#2B4C7E] text-xs font-semibold transition-colors disabled:opacity-50"
+                                >
+                                  Contraofertar
+                                </button>
+                              </div>
+                            </div>
+                          )}
+
+                          <div className="space-y-2">
+                            <p className="text-xs font-semibold text-[#64748B]">
+                              Documentos enviados del vehículo
+                            </p>
+                            {docs.length === 0 ? (
+                              <p className="text-xs text-[#64748B]">
+                                Sin documentos registrados todavía.
+                              </p>
+                            ) : (
+                              <ul className="divide-y divide-[#E2E8F0] border border-[#E2E8F0] rounded-xl">
+                                {docs.map((doc) => {
+                                  const key = `${veh.id}:${doc.doc_type}`;
+                                  const isRejected = doc.status === 'rejected';
+                                  const isApproved = doc.status === 'approved';
+                                  const resendFile = kyvResendFiles[key] ?? null;
+
+                                  return (
+                                    <li key={doc.id} className="p-3.5 space-y-2">
+                                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                                        <div className="min-w-0">
+                                          <p className="text-xs font-semibold text-[#0F1E36]">
+                                            {getDocTypeLabel(doc.doc_type)}
+                                          </p>
+                                          <p className="text-[11px] text-[#64748B] truncate">
+                                            {doc.storage_path.split('/').pop()}
+                                          </p>
+                                        </div>
+                                        <span
+                                          className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold shrink-0 self-start sm:self-auto ${
+                                            isApproved
+                                              ? 'bg-[#E6F9FD] text-[#0086A8]'
+                                              : isRejected
+                                                ? 'bg-red-50 text-red-700'
+                                                : 'bg-[#F1F5F9] text-[#475569]'
+                                          }`}
+                                        >
+                                          {isApproved
+                                            ? 'Aprobado'
+                                            : isRejected
+                                              ? 'Actualización pedida'
+                                              : 'En revisión'}
+                                        </span>
+                                      </div>
+
+                                      {isRejected && (
+                                        <div className="rounded-lg border border-red-200 bg-red-50 p-3 space-y-2">
+                                          <p className="text-xs text-red-700">
+                                            <strong>Observación:</strong>{' '}
+                                            {doc.reviewer_note || veh.kyv_rejection_reason || 'Por favor sube un documento legible.'}
+                                          </p>
+                                          <div className="flex flex-wrap items-center gap-2">
+                                            <label className="min-h-[34px] px-3 py-1.5 rounded-lg border border-[#CBD5E1] bg-white hover:bg-[#F8FAFC] text-xs font-medium text-[#0F1E36] inline-flex items-center gap-1.5 cursor-pointer">
+                                              <Upload className="w-3.5 h-3.5 text-[#2B4C7E]" aria-hidden="true" />
+                                              <span>
+                                                {resendFile ? resendFile.name : 'Seleccionar nuevo archivo'}
+                                              </span>
+                                              <input
+                                                type="file"
+                                                accept="image/*,.pdf"
+                                                className="sr-only"
+                                                onChange={(e) =>
+                                                  setKyvResendFiles((prev) => ({
+                                                    ...prev,
+                                                    [key]: e.target.files?.[0] ?? null,
+                                                  }))
+                                                }
+                                              />
+                                            </label>
+                                            <button
+                                              type="button"
+                                              disabled={!resendFile || kyvResendBusy === key}
+                                              onClick={() =>
+                                                void handleResendVehicleDoc(
+                                                  veh.id,
+                                                  doc.doc_type as 'ownership_title' | 'rcv_policy'
+                                                )
+                                              }
+                                              className="min-h-[34px] px-3.5 py-1.5 rounded-lg bg-[#0F1E36] hover:bg-[#2B4C7E] text-white text-xs font-semibold disabled:opacity-50"
+                                            >
+                                              {kyvResendBusy === key ? 'Enviando...' : 'Reenviar documento'}
+                                            </button>
+                                          </div>
+                                        </div>
+                                      )}
+                                    </li>
+                                  );
+                                })}
+                              </ul>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
             )}
 
             {activeTab === 'datos' && (
