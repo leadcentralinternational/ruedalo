@@ -332,8 +332,8 @@ export function validateHostListingForm(
   }
 
   const rateNum = Number(form.dailyRate);
-  if (Number.isNaN(rateNum) || rateNum < 20 || rateNum > 500) {
-    errors.dailyRate = 'La tarifa diaria debe estar entre $20 y $500.';
+  if (Number.isNaN(rateNum) || rateNum < 10 || rateNum > 1000) {
+    errors.dailyRate = 'La tarifa diaria debe estar entre $10 y $1000.';
   }
 
   if (form.hostName.trim().length < 3) {

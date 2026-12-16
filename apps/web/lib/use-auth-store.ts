@@ -134,7 +134,10 @@ export function useAuthStore() {
         const { data } = await supabase.auth.getUser();
         if (!active) return;
         const authUser = data.user;
-        if (!authUser) return;
+        if (!authUser) {
+          setUser(null);
+          return;
+        }
 
         let { data: clientRow } = await supabase
           .from('clients')
@@ -258,6 +261,8 @@ export function useAuthStore() {
   const updateProfile = useCallback(
     async (
       patch: Partial<Pick<UserAccount, 'fullName' | 'phone' | 'city' | 'role'>> & {
+        firstName?: string;
+        lastName?: string;
         birthDate?: string;
         nationalIdType?: 'V' | 'E' | 'P';
         nationalIdNumber?: string;
@@ -281,6 +286,8 @@ export function useAuthStore() {
           await supabase
             .from('clients')
             .update({
+              ...(patch.firstName !== undefined ? { first_name: patch.firstName } : {}),
+              ...(patch.lastName !== undefined ? { last_name: patch.lastName } : {}),
               ...(patch.fullName !== undefined ? { full_name: patch.fullName } : {}),
               ...(patch.phone !== undefined ? { phone_whatsapp: patch.phone } : {}),
               ...(patch.city !== undefined ? { city: patch.city } : {}),
@@ -311,7 +318,17 @@ export function useAuthStore() {
       // Ignore if client unavailable
     }
     setUser(null);
-  }, [setUser]);
+    setIdentity(createInitialIdentityState(''));
+    setVehicleVerifications([]);
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.removeItem('ruedalo_bookings_v1');
+        window.localStorage.removeItem('ruedalo_custom_vehicles_v1');
+      } catch {
+        // Ignore storage errors
+      }
+    }
+  }, [setUser, setIdentity, setVehicleVerifications]);
 
   const signInWithEmail = useCallback(
     async (params: { email: string; password: string }) => {

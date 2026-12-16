@@ -18,7 +18,7 @@ import {
   type VehicleCategory,
 } from '@/lib/rental-logic';
 
-export default function RentaloMarketplace() {
+export default function RuedaloMarketplace() {
   const defaultDates = useMemo(() => getDefaultTripDates(), []);
   const { allVehicles, isVehicleAvailable, favoriteIds, toggleFavorite, addBooking } =
     useRuedaloStore();

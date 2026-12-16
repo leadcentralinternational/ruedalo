@@ -7,26 +7,18 @@ import { usePathname } from 'next/navigation';
 import { Menu, X } from 'lucide-react';
 import NotificationBell from '@/components/NotificationBell';
 import { getInitials } from '@/lib/auth-verification';
-import { useRuedaloStore } from '@/lib/use-ruedalo-store';
 import { useAuthStore } from '@/lib/use-auth-store';
 
 export default function Navbar() {
   const pathname = usePathname();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const { activeBookingsCount } = useRuedaloStore();
   const { user } = useAuthStore();
 
   const navItems = [
     { href: '/explorar', label: 'Explorar' },
     { href: '/como-funciona', label: 'Cómo funciona' },
     { href: '/anfitriones', label: 'Anfitriones' },
-    {
-      href: '/mis-viajes',
-      label:
-        activeBookingsCount > 0
-          ? `Mis viajes (${activeBookingsCount})`
-          : 'Mis viajes',
-    },
+    { href: '/mis-viajes', label: 'Mis viajes' },
   ];
 
   const isActive = (href: string) =>
@@ -157,7 +149,24 @@ export default function Navbar() {
               </Link>
             );
           })}
-          <div className="pt-2 border-t border-[#E2E8F0]">
+          <div className="pt-2 border-t border-[#E2E8F0] space-y-2">
+            {user ? (
+              <Link
+                href="/perfil"
+                onClick={() => setMobileMenuOpen(false)}
+                className="block w-full text-center px-4 py-2.5 text-sm font-medium text-[#0F1E36] border border-[#CBD5E1] rounded-lg hover:bg-[#F8FAFC] transition-colors"
+              >
+                Mi perfil ({user.fullName})
+              </Link>
+            ) : (
+              <Link
+                href="/ingresar"
+                onClick={() => setMobileMenuOpen(false)}
+                className="block w-full text-center px-4 py-2.5 text-sm font-medium text-[#0F1E36] border border-[#CBD5E1] rounded-lg hover:bg-[#F8FAFC] transition-colors"
+              >
+                Ingresar / Crear cuenta
+              </Link>
+            )}
             <Link
               href="/publicar"
               onClick={() => setMobileMenuOpen(false)}

@@ -1,5 +1,7 @@
 export type AuthProvider = 'google' | 'apple' | 'email';
 
+import { getLocalTodayIso } from '@ruedalo/types';
+
 export type UserRole = 'conductor' | 'anfitrion' | 'ambos';
 
 export type VerificationStatus = 'pendiente' | 'en_revision' | 'verificado';
@@ -176,7 +178,7 @@ export function validateRegisterForm(
 
 export function isPastExpiryDate(dateStr: string): boolean {
   if (!dateStr) return false;
-  const todayISO = new Date().toISOString().slice(0, 10);
+  const todayISO = getLocalTodayIso();
   return dateStr < todayISO;
 }
 

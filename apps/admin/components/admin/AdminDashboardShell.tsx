@@ -187,14 +187,19 @@ export default function AdminDashboardShell({ adminUser }: AdminDashboardShellPr
                 cityMetrics={cityMetrics}
                 bookings={bookings}
                 verifications={verifications}
-                onNavigate={setActiveSection}
-                onQuickApproveKyc={(itemId) =>
+                onNavigate={handleSelectSection}
+                onQuickApproveKyc={(itemId) => {
+                  const target = verifications.find((v) => v.id === itemId);
+                  if (target?.kind === 'vehiculo' && (!target.dailyRateUsd || target.dailyRateUsd < 10)) {
+                    handleInspectKycFromOverview(itemId);
+                    return;
+                  }
                   reviewVerification(
                     itemId,
                     'verificado',
                     'Aprobado desde el resumen operativo.'
-                  )
-                }
+                  );
+                }}
                 onInspectKyc={handleInspectKycFromOverview}
                 onInspectBooking={handleInspectBookingFromOverview}
               />

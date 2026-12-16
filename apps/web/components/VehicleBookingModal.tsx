@@ -3,7 +3,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
-import { motion } from 'motion/react';
+import { getLocalTodayIso } from '@ruedalo/types';
 import {
   X,
   Star,
@@ -67,7 +67,7 @@ export default function VehicleBookingModal({
   const [selectedMethodName, setSelectedMethodName] = useState<string>('Zelle');
   const [paymentReference, setPaymentReference] = useState('');
   const [paymentDate, setPaymentDate] = useState(
-    () => new Date().toISOString().slice(0, 10)
+    () => getLocalTodayIso()
   );
   const [receiptFile, setReceiptFile] = useState<File | null>(null);
   const [acceptedTerms, setAcceptedTerms] = useState(false);
@@ -114,7 +114,7 @@ export default function VehicleBookingModal({
         Promise.all([
           supabase
             .from('clients')
-            .select('kyc_status')
+            .select('kyc_status, full_name, phone_whatsapp, driver_license_number')
             .eq('id', user.id)
             .maybeSingle(),
           supabase
@@ -126,7 +126,13 @@ export default function VehicleBookingModal({
       )
       .then(([profRes, methodsRes]) => {
       if (!active) return;
-      setKycStatus(profRes.data?.kyc_status ?? 'not_submitted');
+      const clientProfile = profRes.data;
+      setKycStatus(clientProfile?.kyc_status ?? 'not_submitted');
+      if (clientProfile?.full_name) setDriverName((prev) => prev || clientProfile.full_name);
+      if (clientProfile?.phone_whatsapp) setDriverPhone((prev) => prev || clientProfile.phone_whatsapp);
+      if (clientProfile?.driver_license_number) {
+        setDriverLicense((prev) => prev || clientProfile.driver_license_number);
+      }
       const methods = (methodsRes.data ?? []) as {
         id: string;
         name: string;
@@ -181,6 +187,14 @@ export default function VehicleBookingModal({
     }
 
     if (!user?.id) return;
+    if (!vehicle.hostId) {
+      setSubmitError('No se pudo identificar al anfitrión del vehículo.');
+      return;
+    }
+    if (vehicle.hostId === user.id) {
+      setSubmitError('No puedes reservar tu propio vehículo.');
+      return;
+    }
     setIsSubmitting(true);
     const bookingCode = generateBookingCode();
 
@@ -198,12 +212,13 @@ export default function VehicleBookingModal({
           booking_code: bookingCode,
           vehicle_id: vehicle.id,
           guest_id: user.id,
-          host_id: vehicle.hostId || user.id,
+          host_id: vehicle.hostId,
           trip_range: `[${startDate}T12:00:00Z,${endDate}T12:00:00Z)`,
           status: 'payment_under_review',
           days_count: Math.max(1, rawDays),
           daily_rate_usd: vehicle.dailyRate,
           subtotal_usd: pricing.baseSubtotal,
+          extras_usd: pricing.protectionTotal,
           guest_service_fee_usd: pricing.serviceFee,
           host_commission_usd: Math.round(pricing.baseSubtotal * 0.2),
           security_deposit_usd: pricing.refundableDeposit,
@@ -282,13 +297,10 @@ export default function VehicleBookingModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <motion.div
+      <div
         role="dialog"
         aria-modal="true"
         aria-labelledby="booking-modal-title"
-        initial={{ opacity: 0, y: 12 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
         className="w-full max-w-4xl max-h-[90vh] overflow-y-auto bg-white border border-[#E2E8F0] rounded-2xl shadow-[0_24px_60px_-20px_rgba(15,30,54,0.35)]"
       >
         {/* Header */}
@@ -301,7 +313,7 @@ export default function VehicleBookingModal({
               id="booking-modal-title"
               className="font-display text-lg sm:text-xl font-bold text-[#0F1E36] truncate"
             >
-              {confirmedBooking ? 'Reserva confirmada' : vehicle.title}
+              {confirmedBooking ? 'Solicitud enviada (en validación)' : vehicle.title}
             </h2>
           </div>
           <button
@@ -395,6 +407,10 @@ export default function VehicleBookingModal({
                 Ver en Mis viajes
               </Link>
             </div>
+          </div>
+        ) : user && kycStatus === null ? (
+          <div className="p-10 text-center text-sm text-[#64748B]">
+            Verificando estado de identidad...
           </div>
         ) : !user || kycStatus !== 'approved' ? (
           <div className="p-6 sm:p-10 max-w-lg mx-auto text-center space-y-4">
@@ -943,7 +959,7 @@ export default function VehicleBookingModal({
             </form>
           </div>
         )}
-      </motion.div>
+      </div>
     </div>
   );
 }

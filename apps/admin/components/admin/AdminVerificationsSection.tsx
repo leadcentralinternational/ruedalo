@@ -21,7 +21,8 @@ interface AdminVerificationsSectionProps {
     decision: Extract<AdminDecisionStatus, 'verificado' | 'rechazado'>,
     reviewerNote: string,
     documentId?: string,
-    dailyRateUsd?: number
+    dailyRateUsd?: number,
+    counterOfferOnly?: boolean
   ) => void;
 }
 
@@ -545,7 +546,8 @@ export default function AdminVerificationsSection({
                               'verificado',
                               noteDraft.trim() || `Contraoferta de tarifa: $${rateCheck.counterOfferUsd}/24h`,
                               undefined,
-                              rateCheck.counterOfferUsd
+                              rateCheck.counterOfferUsd,
+                              true
                             );
                           }}
                           className="min-h-[38px] px-4 py-1.5 rounded-lg bg-[#00B4D8] hover:bg-[#00A2C4] text-[#0F1E36] text-xs font-semibold transition-colors"

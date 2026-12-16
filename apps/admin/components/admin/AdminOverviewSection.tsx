@@ -1,11 +1,10 @@
 'use client';
 
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   ArrowRight,
   Check,
   Eye,
-  TrendingUp,
   AlertTriangle,
 } from 'lucide-react';
 import {
@@ -16,8 +15,58 @@ import {
   type DashboardKpis,
   type KycReviewItem,
 } from '@/lib/admin-logic';
-import { REVENUE_SERIES_BY_PERIOD } from '@/lib/admin-seed';
 import { BookingStatusLabel, DecisionStatusLabel } from './AdminStatusText';
+
+interface RevenuePoint {
+  label: string;
+  gmvUsd: number;
+  platformRevenueUsd: number;
+  bookingsCount: number;
+}
+
+function buildRealRevenueSeries(
+  bookings: AdminBooking[],
+  period: '7d' | '30d' | '6m'
+): RevenuePoint[] {
+  const valid = bookings.filter((b) => b.status !== 'Cancelada');
+  const now = new Date();
+  if (period === '6m') {
+    const months = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
+    const points: RevenuePoint[] = [];
+    for (let i = 5; i >= 0; i--) {
+      const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+      const ym = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+      const matched = valid.filter((b) => b.createdAt.startsWith(ym));
+      points.push({
+        label: months[d.getMonth()],
+        gmvUsd: matched.reduce((acc, b) => acc + b.tripTotal, 0),
+        platformRevenueUsd: matched.reduce((acc, b) => acc + b.platformRevenue, 0),
+        bookingsCount: matched.length,
+      });
+    }
+    return points;
+  }
+
+  const days = period === '7d' ? 7 : 6;
+  const stepDays = period === '7d' ? 1 : 5;
+  const points: RevenuePoint[] = [];
+  for (let i = days - 1; i >= 0; i--) {
+    const end = new Date(now);
+    end.setDate(now.getDate() - i * stepDays);
+    const start = new Date(end);
+    start.setDate(end.getDate() - (stepDays - 1));
+    const startIso = start.toISOString().slice(0, 10);
+    const endIso = end.toISOString().slice(0, 10);
+    const matched = valid.filter((b) => b.createdAt >= startIso && b.createdAt <= endIso);
+    points.push({
+      label: `${end.getDate()}/${end.getMonth() + 1}`,
+      gmvUsd: matched.reduce((acc, b) => acc + b.tripTotal, 0),
+      platformRevenueUsd: matched.reduce((acc, b) => acc + b.platformRevenue, 0),
+      bookingsCount: matched.length,
+    });
+  }
+  return points;
+}
 
 interface AdminOverviewSectionProps {
   kpis: DashboardKpis;
@@ -41,12 +90,10 @@ export default function AdminOverviewSection({
   onInspectBooking,
 }: AdminOverviewSectionProps) {
   const [period, setPeriod] = useState<'7d' | '30d' | '6m'>('6m');
-  const series = REVENUE_SERIES_BY_PERIOD[period];
-  const [selectedBarIndex, setSelectedBarIndex] = useState<number>(
-    series.length - 1
-  );
+  const series = useMemo(() => buildRealRevenueSeries(bookings, period), [bookings, period]);
+  const [selectedBarIndex, setSelectedBarIndex] = useState<number>(5);
 
-  const safeIndex = Math.min(selectedBarIndex, series.length - 1);
+  const safeIndex = Math.min(selectedBarIndex, Math.max(0, series.length - 1));
   const activePoint = series[safeIndex] ?? series[0];
   const maxGmv = Math.max(...series.map((p) => p.gmvUsd), 1);
 
@@ -58,7 +105,7 @@ export default function AdminOverviewSection({
 
   const handlePeriodChange = (next: '7d' | '30d' | '6m') => {
     setPeriod(next);
-    setSelectedBarIndex(REVENUE_SERIES_BY_PERIOD[next].length - 1);
+    setSelectedBarIndex(next === '7d' ? 6 : 5);
   };
 
   return (
@@ -97,9 +144,8 @@ export default function AdminOverviewSection({
             <span className="text-xs font-medium text-[#64748B]">
               Volumen bruto (GMV)
             </span>
-            <span className="inline-flex items-center gap-1 text-xs font-medium text-[#15803D] tabular-nums">
-              <TrendingUp className="w-3.5 h-3.5" aria-hidden="true" />
-              +14.2%
+            <span className="text-[11px] font-medium text-[#64748B] tabular-nums">
+              En vivo
             </span>
           </div>
           <p className="mt-3 font-display text-3xl font-bold text-[#0F1E36] tabular-nums">
@@ -267,7 +313,9 @@ export default function AdminOverviewSection({
                   <span className="w-9 text-right font-mono text-[10px] text-[#94A3B8] tabular-nums shrink-0">
                     {ratio === 0
                       ? '$0'
-                      : `$${Math.round((maxGmv * ratio) / 1000)}k`}
+                      : maxGmv < 1000
+                        ? `$${Math.round(maxGmv * ratio)}`
+                        : `$${Math.round((maxGmv * ratio) / 1000)}k`}
                   </span>
                   <div className="flex-1 border-t border-dashed border-[#E2E8F0]" />
                 </div>

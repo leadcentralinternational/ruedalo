@@ -82,8 +82,10 @@ export default function TripExecutionPanel({ userId }: { userId: string }) {
 
   const activeBooking = bookings.find((b) => b.id === selectedId) ?? null;
   const isHost = activeBooking ? activeBooking.host_id === userId : false;
+  const [detailsTick, setDetailsTick] = useState(0);
+
   const isPaidAndOpen = activeBooking
-    ? ['confirmed', 'in_progress', 'completed'].includes(activeBooking.status)
+    ? ['confirmed', 'in_progress', 'completed', 'closed', 'disputed'].includes(activeBooking.status)
     : false;
 
   useEffect(() => {
@@ -92,7 +94,6 @@ export default function TripExecutionPanel({ userId }: { userId: string }) {
     const supabase = createBrowserSupabaseClient();
 
     const loadDetails = async () => {
-      const otherId = isHost ? activeBooking.guest_id : activeBooking.host_id;
       const [msgRes, inspRes, cpRes] = await Promise.all([
         supabase
           .from('messages')
@@ -104,18 +105,17 @@ export default function TripExecutionPanel({ userId }: { userId: string }) {
           .select('*')
           .eq('booking_id', activeBooking.id),
         isPaidAndOpen
-          ? supabase
-              .from('clients')
-              .select('full_name, phone_whatsapp')
-              .eq('id', otherId)
-              .maybeSingle()
+          ? supabase.rpc('get_booking_counterpart_contact', {
+              p_booking_id: activeBooking.id,
+            })
           : Promise.resolve({ data: null }),
       ]);
 
       if (!active) return;
       if (msgRes.data) setMessages(msgRes.data as ChatMessage[]);
       if (inspRes.data) setInspections(inspRes.data as InspectionRow[]);
-      if (cpRes.data) setCounterpart(cpRes.data as CounterpartInfo);
+      const cpRow = Array.isArray(cpRes.data) ? cpRes.data[0] : cpRes.data;
+      if (cpRow) setCounterpart(cpRow as CounterpartInfo);
       else setCounterpart(null);
     };
 
@@ -141,9 +141,26 @@ export default function TripExecutionPanel({ userId }: { userId: string }) {
       active = false;
       void supabase.removeChannel(channel);
     };
-  }, [activeBooking?.id, activeBooking?.status, isHost, isPaidAndOpen]);
+  }, [activeBooking?.id, activeBooking?.status, isHost, isPaidAndOpen, detailsTick]);
 
-  if (bookings.length === 0) return null;
+  if (bookings.length === 0) {
+    return (
+      <div className="rounded-2xl border border-[#E2E8F0] bg-[#F8FAFC] px-6 py-16 text-center">
+        <h2 className="font-display text-lg font-bold text-[#0F1E36]">
+          Todavía no tienes reservas registradas
+        </h2>
+        <p className="mt-2 text-sm text-[#64748B] max-w-md mx-auto">
+          Explora la flota disponible, selecciona tus fechas y reserva con pago protegido en minutos.
+        </p>
+        <a
+          href="/explorar"
+          className="mt-6 min-h-[44px] px-6 py-2.5 rounded-xl bg-[#0F1E36] text-white text-sm font-semibold hover:bg-[#2B4C7E] transition-colors inline-flex items-center gap-2"
+        >
+          Explorar vehículos →
+        </a>
+      </div>
+    );
+  }
 
   const checkInRow = inspections.find((i) => i.inspection_type === 'check_in');
   const checkOutRow = inspections.find((i) => i.inspection_type === 'check_out');
@@ -172,8 +189,8 @@ export default function TripExecutionPanel({ userId }: { userId: string }) {
     if (!activeBooking) return;
     setFormNotice(null);
     const odo = Number(odometer);
-    if (!odo || odo < 0) {
-      setFormNotice('Ingresa el kilometraje actual del tablero.');
+    if (odometer.trim() === '' || !Number.isInteger(odo) || odo < 0) {
+      setFormNotice('Ingresa el kilometraje entero actual del tablero (0 o mayor).');
       return;
     }
     const missing = REQUIRED_ANGLES.find((a) => !photos[a.key]);
@@ -214,6 +231,7 @@ export default function TripExecutionPanel({ userId }: { userId: string }) {
         : 'Formulario de devolución publicado. Esperando aceptación del anfitrión.'
     );
     await loadBookings();
+    setDetailsTick((t) => t + 1);
   };
 
   const handleAcceptInspection = async (
@@ -221,10 +239,11 @@ export default function TripExecutionPanel({ userId }: { userId: string }) {
     kind: 'check_in' | 'check_out'
   ) => {
     if (!activeBooking) return;
+    setFormNotice(null);
     const supabase = createBrowserSupabaseClient();
     const now = new Date().toISOString();
 
-    await supabase
+    const { error: inspErr } = await supabase
       .from('booking_inspections')
       .update(
         kind === 'check_in'
@@ -233,7 +252,12 @@ export default function TripExecutionPanel({ userId }: { userId: string }) {
       )
       .eq('id', inspection.id);
 
-    await supabase
+    if (inspErr) {
+      setFormNotice(inspErr.message);
+      return;
+    }
+
+    const { error: bkErr } = await supabase
       .from('bookings')
       .update({
         status: kind === 'check_in' ? 'in_progress' : 'completed',
@@ -241,7 +265,13 @@ export default function TripExecutionPanel({ userId }: { userId: string }) {
       })
       .eq('id', activeBooking.id);
 
+    if (bkErr) {
+      setFormNotice(bkErr.message);
+      return;
+    }
+
     await loadBookings();
+    setDetailsTick((t) => t + 1);
   };
 
   return (
@@ -260,7 +290,15 @@ export default function TripExecutionPanel({ userId }: { userId: string }) {
           <button
             key={b.id}
             type="button"
-            onClick={() => setSelectedId(b.id)}
+            onClick={() => {
+              setSelectedId(b.id);
+              setOdometer('');
+              setFuelEighths('8');
+              setNotes('');
+              setPhotos({});
+              setFormNotice(null);
+              setChatDraft('');
+            }}
             className={`px-3.5 py-2 rounded-lg border text-xs font-semibold transition-colors ${
               selectedId === b.id
                 ? 'bg-[#0F1E36] text-white border-[#0F1E36]'
@@ -273,10 +311,21 @@ export default function TripExecutionPanel({ userId }: { userId: string }) {
       </div>
 
       {activeBooking && !isPaidAndOpen && (
-        <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-800">
-          <strong>Reserva {activeBooking.booking_code}:</strong> Pago en validación
-          administrativa (máximo 6 horas hábiles). Al aprobarse se mostrará el contacto
-          y se abrirán el chat y la entrega.
+        <div
+          className={`rounded-xl border p-4 text-xs ${
+            ['cancelled', 'rejected', 'expired'].includes(activeBooking.status)
+              ? 'border-red-200 bg-red-50 text-red-700'
+              : 'border-amber-200 bg-amber-50 text-amber-800'
+          }`}
+        >
+          <strong>Reserva {activeBooking.booking_code}:</strong>{' '}
+          {activeBooking.status === 'cancelled'
+            ? 'Esta reserva fue cancelada.'
+            : activeBooking.status === 'rejected'
+              ? 'Esta reserva fue rechazada.'
+              : activeBooking.status === 'expired'
+                ? 'Esta reserva expiró sin validación de pago.'
+                : 'Pago en validación administrativa (máximo 6 horas hábiles). Al aprobarse se mostrará el contacto y se abrirán el chat y la entrega.'}
         </div>
       )}
 

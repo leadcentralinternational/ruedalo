@@ -92,9 +92,12 @@ export default function AuthPageClient({ mode }: AuthPageClientProps) {
       return;
     }
 
-    setSocialStep(provider);
-    setSocialName('Valeria Gómez');
-    setSocialEmail('valeria.gomez@icloud.com');
+    if (provider === 'apple') {
+      setAuthErrorMessage(
+        'El acceso con Apple ID se habilitará próximamente. Por ahora ingresa con Google o con tu correo y contraseña.'
+      );
+      return;
+    }
   };
 
   const handleSocialSubmit = (e: React.FormEvent) => {
@@ -408,8 +411,9 @@ export default function AuthPageClient({ mode }: AuthPageClientProps) {
                     <div className="mt-6 grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <button
                         type="button"
+                        disabled={isSubmitting}
                         onClick={() => openSocialProvider('google')}
-                        className="min-h-[48px] px-4 py-3 rounded-xl bg-white border border-[#CBD5E1] hover:border-[#0F1E36] hover:bg-[#F8FAFC] text-sm font-semibold text-[#0F1E36] inline-flex items-center justify-center gap-2.5 transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#00B4D8]"
+                        className="min-h-[48px] px-4 py-3 rounded-xl bg-white border border-[#CBD5E1] hover:border-[#0F1E36] hover:bg-[#F8FAFC] text-sm font-semibold text-[#0F1E36] inline-flex items-center justify-center gap-2.5 transition-colors whitespace-nowrap disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#00B4D8]"
                       >
                         <Chrome
                           className="w-4 h-4 text-[#2B4C7E] shrink-0"
@@ -420,8 +424,9 @@ export default function AuthPageClient({ mode }: AuthPageClientProps) {
 
                       <button
                         type="button"
+                        disabled={isSubmitting}
                         onClick={() => openSocialProvider('apple')}
-                        className="min-h-[48px] px-4 py-3 rounded-xl bg-[#0F1E36] hover:bg-[#2B4C7E] text-sm font-semibold text-white inline-flex items-center justify-center gap-2.5 transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#00B4D8]"
+                        className="min-h-[48px] px-4 py-3 rounded-xl bg-[#0F1E36] hover:bg-[#2B4C7E] text-sm font-semibold text-white inline-flex items-center justify-center gap-2.5 transition-colors whitespace-nowrap disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#00B4D8]"
                       >
                         <Smartphone
                           className="w-4 h-4 text-white shrink-0"
