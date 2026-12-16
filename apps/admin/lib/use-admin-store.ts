@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { createBrowserSupabaseClient } from '@ruedalo/db';
 import {
   DEFAULT_PLATFORM_SETTINGS,
   transitionBookingStatus,
@@ -12,7 +13,7 @@ import {
   type KycReviewItem,
   type PlatformSettings,
 } from './admin-logic';
-import type { UserRole } from './auth-verification';
+import type { UserRole } from './admin-logic';
 
 const ADMIN_STORAGE_KEYS = {
   bookings: 'ruedalo_admin_bookings_v1',
@@ -126,20 +127,71 @@ export function useAdminStore() {
         vehicles?: AdminVehicle[];
         verifications?: KycReviewItem[];
         bookings?: AdminBooking[];
+        settings?: PlatformSettings | null;
       };
       if (!data?.ok) return;
       if (Array.isArray(data.users)) setUsers(data.users);
       if (Array.isArray(data.vehicles)) setVehicles(data.vehicles);
       if (Array.isArray(data.verifications)) setVerifications(data.verifications);
       if (Array.isArray(data.bookings)) setBookings(data.bookings);
+      if (data.settings) setSettings(data.settings);
     } catch {
       // Mantiene estado actual si falla la red
     }
-  }, []);
+  }, [setSettings]);
 
-  // Cargar datos reales desde PostgreSQL (0 usuarios/vehículos si la DB está vacía)
+  // Cargar datos reales desde PostgreSQL + refresco automático en tiempo real
   useEffect(() => {
     void refresh();
+
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+    const scheduleRefresh = () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        void refresh();
+      }, 450);
+    };
+
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') scheduleRefresh();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+
+    let cleanupChannel: (() => void) | null = null;
+    try {
+      const supabase = createBrowserSupabaseClient();
+      const tables = [
+        'clients',
+        'kyc_documents',
+        'vehicles',
+        'vehicle_documents',
+        'bookings',
+        'payments',
+        'payouts',
+        'disputes',
+      ] as const;
+
+      let channel = supabase.channel('admin-live-ops');
+      for (const table of tables) {
+        channel = channel.on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table },
+          scheduleRefresh
+        );
+      }
+      channel.subscribe();
+      cleanupChannel = () => {
+        void supabase.removeChannel(channel);
+      };
+    } catch {
+      // Silencioso si no hay env en modo test
+    }
+
+    return () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      document.removeEventListener('visibilitychange', onVisible);
+      cleanupChannel?.();
+    };
   }, [refresh]);
 
   const addBooking = useCallback(
@@ -162,25 +214,44 @@ export function useAdminStore() {
             : item
         )
       );
+      void fetch(`/api/admin/bookings/${bookingId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action, note }),
+      }).then((res) => {
+        if (res.ok) void refresh();
+      });
     },
-    [setBookings]
+    [setBookings, refresh]
   );
 
   const markPayoutSettled = useCallback(
     (bookingId: string, reference: string) => {
+      const refCode = reference.trim() || `LIQ-${Date.now().toString().slice(-5)}`;
       setBookings((prev) =>
         prev.map((item) =>
           item.id === bookingId
             ? {
-                ...item,
-                payoutStatus: 'Liquidado',
-                payoutReference: reference.trim() || `LIQ-${Date.now().toString().slice(-5)}`,
-              }
+              ...item,
+              payoutStatus: 'Liquidado',
+              payoutReference: refCode,
+            }
             : item
         )
       );
+      void fetch('/api/admin/payouts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          bookingId,
+          payoutType: 'host_settlement',
+          referenceCode: refCode,
+        }),
+      }).then((res) => {
+        if (res.ok) void refresh();
+      });
     },
-    [setBookings]
+    [setBookings, refresh]
   );
 
   const updateDepositStatus = useCallback(
@@ -190,8 +261,15 @@ export function useAdminStore() {
           item.id === bookingId ? { ...item, depositStatus } : item
         )
       );
+      void fetch(`/api/admin/bookings/${bookingId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ depositStatus }),
+      }).then((res) => {
+        if (res.ok) void refresh();
+      });
     },
-    [setBookings]
+    [setBookings, refresh]
   );
 
   const addVehicle = useCallback(
@@ -208,8 +286,21 @@ export function useAdminStore() {
           v.id === vehicleId ? { ...v, operationalStatus } : v
         )
       );
+      const dbStatus =
+        operationalStatus === 'Activo'
+          ? 'approved'
+          : operationalStatus === 'Pausado'
+            ? 'paused'
+            : 'pending_review';
+      void fetch(`/api/admin/vehicles/${vehicleId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: dbStatus }),
+      }).then((res) => {
+        if (res.ok) void refresh();
+      });
     },
-    [setVehicles]
+    [setVehicles, refresh]
   );
 
   const updateVehicleDailyRate = useCallback(
@@ -217,8 +308,15 @@ export function useAdminStore() {
       setVehicles((prev) =>
         prev.map((v) => (v.id === vehicleId ? { ...v, dailyRate } : v))
       );
+      void fetch(`/api/admin/vehicles/${vehicleId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ dailyRateUsd: dailyRate }),
+      }).then((res) => {
+        if (res.ok) void refresh();
+      });
     },
-    [setVehicles]
+    [setVehicles, refresh]
   );
 
   const reviewVerification = useCallback(
@@ -227,26 +325,31 @@ export function useAdminStore() {
       decision: Extract<AdminDecisionStatus, 'verificado' | 'rechazado'>,
       reviewerNote: string,
       documentId?: string,
-      dailyRateUsd?: number
+      dailyRateUsd?: number,
+      counterOfferOnly?: boolean
     ) => {
       const targetItem = verifications.find((item) => item.id === itemId);
       if (!targetItem) return;
 
       let computedGlobalDecision: AdminDecisionStatus = decision;
       const nextDocStatus = decision === 'verificado' ? 'approved' : 'rejected';
-      const nextChecklist = targetItem.checklist.map((doc) => {
-        if (!documentId || doc.id === documentId) {
-          return {
-            ...doc,
-            docStatus: nextDocStatus,
-            value: nextDocStatus,
-            reviewerNote: reviewerNote.trim() || doc.reviewerNote,
-          };
-        }
-        return doc;
-      });
+      const nextChecklist = counterOfferOnly
+        ? targetItem.checklist
+        : targetItem.checklist.map((doc) => {
+          if (!documentId || doc.id === documentId) {
+            return {
+              ...doc,
+              docStatus: nextDocStatus,
+              value: nextDocStatus,
+              reviewerNote: reviewerNote.trim() || doc.reviewerNote,
+            };
+          }
+          return doc;
+        });
 
-      if (documentId) {
+      if (counterOfferOnly) {
+        computedGlobalDecision = 'en_revision';
+      } else if (documentId) {
         const statuses = nextChecklist.map((d) => d.docStatus ?? d.value);
         const hasRejected = statuses.includes('rejected');
         const allApproved =
@@ -266,6 +369,9 @@ export function useAdminStore() {
             return {
               ...item,
               status: computedGlobalDecision,
+              ...(typeof dailyRateUsd === 'number' && dailyRateUsd > 0
+                ? { dailyRateUsd }
+                : {}),
               reviewerNote: reviewerNote.trim() || item.reviewerNote,
               checklist: nextChecklist,
             };
@@ -284,30 +390,34 @@ export function useAdminStore() {
           reviewerNote,
           ...(documentId ? { documentId } : {}),
           ...(typeof dailyRateUsd === 'number' && dailyRateUsd > 0 ? { dailyRateUsd } : {}),
+          ...(counterOfferOnly ? { counterOfferOnly: true } : {}),
         }),
       }).then((res) => {
         if (res.ok) void refresh();
       });
 
-      if (targetItem && targetItem.kind === 'identidad') {
-        const email = targetItem.applicantEmail.toLowerCase();
+      if (targetItem.kind === 'identidad') {
         setUsers((prev) =>
           prev.map((u) =>
-            u.email.toLowerCase() === email ? { ...u, kycStatus: computedGlobalDecision } : u
+            u.id === itemId ? { ...u, kycStatus: computedGlobalDecision } : u
           )
         );
       }
-      if (targetItem && targetItem.kind === 'vehiculo') {
-        const codePart = targetItem.documentCode.split('·')[0].trim().toUpperCase();
+      if (targetItem.kind === 'vehiculo') {
         setVehicles((prev) =>
           prev.map((v) =>
-            v.plateNumber.toUpperCase() === codePart
+            v.id === itemId
               ? {
-                  ...v,
-                  documentStatus: computedGlobalDecision,
-                  operationalStatus:
-                    computedGlobalDecision === 'verificado' ? 'Activo' : 'Pausado',
-                }
+                ...v,
+                ...(typeof dailyRateUsd === 'number' && dailyRateUsd > 0
+                  ? { dailyRate: dailyRateUsd }
+                  : {}),
+                documentStatus: computedGlobalDecision,
+                operationalStatus:
+                  computedGlobalDecision === 'verificado' && !dailyRateUsd
+                    ? 'Activo'
+                    : 'En revisión',
+              }
               : v
           )
         );
@@ -318,19 +428,27 @@ export function useAdminStore() {
 
   const toggleUserSuspension = useCallback(
     (userId: string) => {
+      const existing = users.find((u) => u.id === userId);
+      const nextSuspended = existing ? existing.accountStatus === 'Activa' : true;
       setUsers((prev) =>
         prev.map((u) =>
           u.id === userId
             ? {
-                ...u,
-                accountStatus:
-                  u.accountStatus === 'Activa' ? 'Suspendida' : 'Activa',
-              }
+              ...u,
+              accountStatus: nextSuspended ? 'Suspendida' : 'Activa',
+            }
             : u
         )
       );
+      void fetch(`/api/admin/users/${userId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ isSuspended: nextSuspended }),
+      }).then((res) => {
+        if (res.ok) void refresh();
+      });
     },
-    [setUsers]
+    [users, setUsers, refresh]
   );
 
   const updateUserRole = useCallback(
@@ -338,19 +456,36 @@ export function useAdminStore() {
       setUsers((prev) =>
         prev.map((u) => (u.id === userId ? { ...u, role } : u))
       );
+      void fetch(`/api/admin/users/${userId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userMode: role }),
+      }).then((res) => {
+        if (res.ok) void refresh();
+      });
     },
-    [setUsers]
+    [setUsers, refresh]
   );
 
   const saveSettings = useCallback(
     (next: PlatformSettings) => {
       setSettings(next);
+      void fetch('/api/admin/settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ settings: next }),
+      });
     },
     [setSettings]
   );
 
   const resetSettings = useCallback(() => {
     setSettings(DEFAULT_PLATFORM_SETTINGS);
+    void fetch('/api/admin/settings', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ settings: DEFAULT_PLATFORM_SETTINGS }),
+    });
   }, [setSettings]);
 
   return {

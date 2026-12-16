@@ -5,7 +5,9 @@ import {
   type Vehicle,
   type VehicleCategory,
 } from './rental-logic';
-import type { UserRole, VerificationStatus } from './auth-verification';
+import type { UserMode } from '@ruedalo/types';
+export type UserRole = UserMode;
+export type VerificationStatus = 'pendiente' | 'en_revision' | 'verificado';
 
 export type AdminSectionId =
   | 'resumen'

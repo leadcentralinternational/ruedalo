@@ -32,12 +32,24 @@ export async function GET(request: Request) {
   }
 
   const adminClient = createAdminServiceClient();
-  const { count } = await adminClient
+  const { count, error: countError } = await adminClient
     .from('users')
     .select('id', { count: 'exact', head: true });
 
-  if ((count ?? 0) === 0) {
+  if (countError || count === null) {
+    await userClient.auth.signOut();
+    return NextResponse.redirect(`${origin}/login?error=auth_failed`);
+  }
+
+  if (count === 0) {
     // Bootstrap del primer Superadmin cuando no existe ninguno en public.users
+    const bootstrapAllowEmail = process.env.ADMIN_BOOTSTRAP_EMAIL?.trim().toLowerCase();
+    const userEmail = (data.user.email ?? '').toLowerCase();
+    if (bootstrapAllowEmail && userEmail !== bootstrapAllowEmail) {
+      await userClient.auth.signOut();
+      return NextResponse.redirect(`${origin}/login?error=not_admin`);
+    }
+
     const fullName =
       (data.user.user_metadata?.full_name as string | undefined) ||
       (data.user.user_metadata?.name as string | undefined) ||
@@ -46,7 +58,7 @@ export async function GET(request: Request) {
 
     const { error: insertErr } = await adminClient.from('users').insert({
       id: data.user.id,
-      email: (data.user.email ?? '').toLowerCase(),
+      email: userEmail,
       full_name: fullName,
       admin_role: 'superadmin',
       is_active: true,

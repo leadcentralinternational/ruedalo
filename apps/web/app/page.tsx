@@ -1,5 +1,5 @@
-import RentaloMarketplace from '@/components/RentaloMarketplace';
+import RuedaloMarketplace from '@/components/RuedaloMarketplace';
 
 export default function HomePage() {
-  return <RentaloMarketplace />;
+  return <RuedaloMarketplace />;
 }

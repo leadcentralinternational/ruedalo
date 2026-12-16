@@ -14,11 +14,9 @@ import { getDefaultTripDates, type Vehicle } from '@/lib/rental-logic';
 
 export default function TripsPageClient() {
   const defaultDates = useMemo(() => getDefaultTripDates(), []);
-  const { user } = useAuthStore();
+  const { user, authLoading } = useAuthStore();
   const {
-    bookings,
     favoriteVehicles,
-    cancelBooking,
     toggleFavorite,
     addBooking,
   } = useRuedaloStore();
@@ -61,7 +59,7 @@ export default function TripsPageClient() {
                     : 'text-[#64748B] hover:text-[#0F1E36]'
                 }`}
               >
-                Reservas ({bookings.length})
+                Reservas
               </button>
               <button
                 type="button"
@@ -82,118 +80,30 @@ export default function TripsPageClient() {
           <div className="mt-8">
             {activeTab === 'reservas' ? (
               <div className="space-y-6">
-                {user?.id ? <TripExecutionPanel userId={user.id} /> : null}
-                {bookings.length === 0 ? (
-                  !user?.id ? (
-                <div className="rounded-2xl border border-[#E2E8F0] bg-[#F8FAFC] px-6 py-16 text-center">
-                  <h2 className="font-display text-lg font-bold text-[#0F1E36]">
-                    Todavía no tienes reservas registradas
-                  </h2>
-                  <p className="mt-2 text-sm text-[#64748B] max-w-md mx-auto">
-                    Explora la flota disponible, selecciona tus fechas y reserva
-                    con pago protegido en minutos.
-                  </p>
-                  <Link
-                    href="/explorar"
-                    className="mt-6 min-h-[44px] px-6 py-2.5 rounded-xl bg-[#0F1E36] text-white text-sm font-semibold hover:bg-[#2B4C7E] transition-colors inline-flex items-center gap-2"
-                  >
-                    <span>Explorar vehículos</span>
-                    <ArrowRight className="w-4 h-4" aria-hidden="true" />
-                  </Link>
-                </div>
-                  ) : null
+                {authLoading ? (
+                  <div className="rounded-2xl border border-[#E2E8F0] bg-[#F8FAFC] p-8 space-y-4 animate-pulse">
+                    <div className="h-6 w-56 rounded bg-[#E2E8F0]" />
+                    <div className="h-4 w-80 max-w-full rounded bg-[#E2E8F0]" />
+                    <div className="h-40 rounded-xl bg-white border border-[#E2E8F0]" />
+                  </div>
+                ) : user?.id ? (
+                  <TripExecutionPanel userId={user.id} />
                 ) : (
-                <ul className="space-y-4">
-                  {bookings.map((booking) => (
-                    <li
-                      key={booking.id}
-                      data-testid="booking-item"
-                      className="rounded-2xl border border-[#E2E8F0] bg-white p-5 sm:p-6"
+                  <div className="rounded-2xl border border-[#E2E8F0] bg-[#F8FAFC] px-6 py-16 text-center">
+                    <h2 className="font-display text-lg font-bold text-[#0F1E36]">
+                      Inicia sesión para ver tus viajes
+                    </h2>
+                    <p className="mt-2 text-sm text-[#64748B] max-w-md mx-auto">
+                      Ingresa a tu cuenta para consultar tus reservas, el chat con tu contraparte y las actas de entrega.
+                    </p>
+                    <Link
+                      href="/ingresar"
+                      className="mt-6 min-h-[44px] px-6 py-2.5 rounded-xl bg-[#0F1E36] text-white text-sm font-semibold hover:bg-[#2B4C7E] transition-colors inline-flex items-center gap-2"
                     >
-                      <div className="flex flex-col md:flex-row md:items-center justify-between gap-5">
-                        <div className="flex flex-col sm:flex-row gap-4 min-w-0">
-                          <div className="relative w-full sm:w-36 aspect-[4/3] rounded-xl overflow-hidden bg-[#F8FAFC] shrink-0">
-                            <Image
-                              src={booking.vehicleImage}
-                              alt={booking.vehicleTitle}
-                              fill
-                              sizes="(max-width: 640px) 100vw, 144px"
-                              referrerPolicy="no-referrer"
-                              className="object-cover"
-                            />
-                          </div>
-
-                          <div className="min-w-0">
-                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-                              <span className="font-semibold text-[#2B4C7E] tabular-nums">
-                                Código {booking.code}
-                              </span>
-                              <span aria-hidden="true" className="text-[#CBD5E1]">
-                                ·
-                              </span>
-                              <span
-                                className={`font-semibold ${
-                                  booking.status === 'Confirmada'
-                                    ? 'text-[#0086A8]'
-                                    : 'text-[#64748B]'
-                                }`}
-                              >
-                                {booking.status}
-                              </span>
-                            </div>
-
-                            <h2 className="mt-1 font-display text-lg font-bold text-[#0F1E36]">
-                              {booking.vehicleTitle}
-                            </h2>
-
-                            <div className="mt-2 space-y-1 text-xs sm:text-sm text-[#64748B]">
-                              <p className="flex items-center gap-2 tabular-nums">
-                                <Calendar
-                                  className="w-4 h-4 text-[#2B4C7E] shrink-0"
-                                  aria-hidden="true"
-                                />
-                                <span>
-                                  {booking.startDate} al {booking.endDate} (
-                                  {booking.days}{' '}
-                                  {booking.days === 1 ? 'día' : 'días'})
-                                </span>
-                              </p>
-                              <p className="flex items-center gap-2">
-                                <MapPin
-                                  className="w-4 h-4 text-[#2B4C7E] shrink-0"
-                                  aria-hidden="true"
-                                />
-                                <span>{booking.pickupZone}</span>
-                              </p>
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="flex flex-row md:flex-col items-end justify-between gap-3 pt-4 md:pt-0 border-t md:border-t-0 border-[#E2E8F0] shrink-0 tabular-nums">
-                          <div className="text-left md:text-right">
-                            <p className="font-display text-xl font-bold text-[#0F1E36]">
-                              ${booking.totalDueNow}
-                            </p>
-                            <p className="text-xs text-[#64748B]">
-                              {booking.paymentMethod} · Depósito $
-                              {booking.refundableDeposit}
-                            </p>
-                          </div>
-
-                          {booking.status === 'Confirmada' && (
-                            <button
-                              type="button"
-                              onClick={() => cancelBooking(booking.id)}
-                              className="min-h-[40px] px-3.5 py-2 rounded-lg border border-[#CBD5E1] text-xs font-medium text-[#64748B] hover:text-red-700 hover:border-red-300 transition-colors whitespace-nowrap"
-                            >
-                              Cancelar reserva
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    </li>
-                  ))}
-                </ul>
+                      <span>Iniciar sesión</span>
+                      <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                    </Link>
+                  </div>
                 )}
               </div>
             ) : favoriteVehicles.length === 0 ? (

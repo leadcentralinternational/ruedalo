@@ -1,11 +1,7 @@
 import { NextResponse } from 'next/server';
-import { cookies } from 'next/headers';
-import {
-  createAdminServiceClient,
-  createServerSupabaseClient,
-  createSignedPrivateUrl,
-} from '@ruedalo/db';
+import { createSignedPrivateUrl } from '@ruedalo/db';
 import { SUPABASE_PRIVATE_BUCKETS } from '@ruedalo/types';
+import { requireActiveAdmin } from '@/lib/server-admin-auth';
 
 const ALLOWED_BUCKETS = new Set<string>([
   SUPABASE_PRIVATE_BUCKETS.KYC,
@@ -17,43 +13,19 @@ const ALLOWED_BUCKETS = new Set<string>([
 
 export async function POST(request: Request) {
   try {
-    const cookieStore = await cookies();
-    const userClient = createServerSupabaseClient({
-      getAll() {
-        return cookieStore.getAll();
-      },
-      setAll(cookiesToSet) {
-        cookiesToSet.forEach(({ name, value, options }) => {
-          try {
-            cookieStore.set(name, value, options);
-          } catch {
-            // Ignored
-          }
-        });
-      },
-    });
-
-    const { data: authData } = await userClient.auth.getUser();
-    if (!authData.user) {
-      return NextResponse.json({ ok: false, error: 'No autenticado' }, { status: 401 });
-    }
-
-    const adminClient = createAdminServiceClient();
-    const { data: adminRow } = await adminClient
-      .from('users')
-      .select('id, is_active')
-      .eq('id', authData.user.id)
-      .maybeSingle();
-
-    if (!adminRow || !adminRow.is_active) {
-      return NextResponse.json(
-        { ok: false, error: 'Acceso restringido a administradores (users)' },
-        { status: 403 }
-      );
-    }
+    const auth = await requireActiveAdmin();
+    if (!auth.ok) return auth.response;
 
     const body = (await request.json()) as { bucket?: string; path?: string };
-    if (!body.bucket || !body.path || !ALLOWED_BUCKETS.has(body.bucket)) {
+    const cleanPath = body.path?.trim() ?? '';
+    if (
+      !body.bucket ||
+      !cleanPath ||
+      !ALLOWED_BUCKETS.has(body.bucket) ||
+      cleanPath.startsWith('/') ||
+      cleanPath.includes('..') ||
+      cleanPath.includes('\\')
+    ) {
       return NextResponse.json(
         { ok: false, error: 'Bucket o ruta inválida' },
         { status: 400 }
@@ -61,9 +33,9 @@ export async function POST(request: Request) {
     }
 
     const { data, error } = await createSignedPrivateUrl(
-      adminClient,
+      auth.ctx.adminClient,
       body.bucket,
-      body.path,
+      cleanPath,
       60
     );
 

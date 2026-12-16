@@ -1,41 +1,12 @@
 import { NextResponse } from 'next/server';
-import { cookies } from 'next/headers';
-import { createAdminServiceClient, createServerSupabaseClient } from '@ruedalo/db';
 import { getDocTypeLabel } from '@ruedalo/types';
+import { requireActiveAdmin } from '@/lib/server-admin-auth';
 
 export async function POST(request: Request) {
   try {
-    const cookieStore = await cookies();
-    const userClient = createServerSupabaseClient({
-      getAll() {
-        return cookieStore.getAll();
-      },
-      setAll(cookiesToSet) {
-        cookiesToSet.forEach(({ name, value, options }) => {
-          try {
-            cookieStore.set(name, value, options);
-          } catch {
-            // Ignored
-          }
-        });
-      },
-    });
-
-    const { data: authData } = await userClient.auth.getUser();
-    if (!authData.user) {
-      return NextResponse.json({ ok: false, error: 'No autenticado' }, { status: 401 });
-    }
-
-    const adminClient = createAdminServiceClient();
-    const { data: adminRow } = await adminClient
-      .from('users')
-      .select('id, is_active')
-      .eq('id', authData.user.id)
-      .maybeSingle();
-
-    if (!adminRow || !adminRow.is_active) {
-      return NextResponse.json({ ok: false, error: 'Acceso denegado' }, { status: 403 });
-    }
+    const auth = await requireActiveAdmin();
+    if (!auth.ok) return auth.response;
+    const { adminClient, adminRow } = auth.ctx;
 
     const body = (await request.json()) as {
       itemId?: string;
@@ -44,10 +15,25 @@ export async function POST(request: Request) {
       reviewerNote?: string;
       documentId?: string;
       dailyRateUsd?: number;
+      counterOfferOnly?: boolean;
     };
 
-    if (!body.itemId || !body.kind || !body.decision) {
-      return NextResponse.json({ ok: false, error: 'Datos incompletos' }, { status: 400 });
+    if (
+      !body.itemId ||
+      (body.kind !== 'identidad' && body.kind !== 'vehiculo') ||
+      (body.decision !== 'verificado' && body.decision !== 'rechazado')
+    ) {
+      return NextResponse.json({ ok: false, error: 'Datos o parámetros inválidos' }, { status: 400 });
+    }
+
+    if (
+      body.dailyRateUsd !== undefined &&
+      (!Number.isFinite(body.dailyRateUsd) || body.dailyRateUsd < 10 || body.dailyRateUsd > 1000)
+    ) {
+      return NextResponse.json(
+        { ok: false, error: 'La tarifa diaria debe estar entre $10 y $1000 USD.' },
+        { status: 400 }
+      );
     }
 
     const approved = body.decision === 'verificado';
@@ -55,7 +41,7 @@ export async function POST(request: Request) {
 
     if (body.kind === 'identidad') {
       if (body.documentId) {
-        const { data: updatedDoc } = await adminClient
+        const { data: updatedDoc, error: docErr } = await adminClient
           .from('kyc_documents')
           .update({
             status: approved ? 'approved' : 'rejected',
@@ -67,6 +53,10 @@ export async function POST(request: Request) {
           .eq('user_id', body.itemId)
           .select('doc_type')
           .maybeSingle();
+
+        if (docErr) {
+          return NextResponse.json({ ok: false, error: docErr.message }, { status: 500 });
+        }
 
         const { data: allDocs } = await adminClient
           .from('kyc_documents')
@@ -83,9 +73,7 @@ export async function POST(request: Request) {
         const statuses = Array.from(latestByType.values());
         const hasRejected = statuses.includes('rejected');
         const requiredDocs = ['id_front', 'license_front', 'selfie_with_id'];
-        const allApproved =
-          requiredDocs.every((req) => latestByType.get(req) === 'approved') ||
-          (statuses.length >= 3 && statuses.every((s) => s === 'approved'));
+        const allApproved = requiredDocs.every((req) => latestByType.get(req) === 'approved');
 
         const nextClientStatus = hasRejected
           ? 'rejected'
@@ -93,7 +81,7 @@ export async function POST(request: Request) {
             ? 'approved'
             : 'pending_review';
 
-        await adminClient
+        const { error: clientErr } = await adminClient
           .from('clients')
           .update({
             kyc_status: nextClientStatus,
@@ -103,6 +91,10 @@ export async function POST(request: Request) {
             updated_at: now,
           })
           .eq('id', body.itemId);
+
+        if (clientErr) {
+          return NextResponse.json({ ok: false, error: clientErr.message }, { status: 500 });
+        }
 
         if (!approved) {
           const docLabel = getDocTypeLabel(updatedDoc?.doc_type ?? 'documento');
@@ -128,7 +120,35 @@ export async function POST(request: Request) {
         return NextResponse.json({ ok: true, status: nextClientStatus });
       }
 
-      await adminClient
+      // Revisión global KYC: actualiza solo la última versión de cada doc_type
+      const { data: latestDocs } = await adminClient
+        .from('kyc_documents')
+        .select('id, doc_type, created_at')
+        .eq('user_id', body.itemId)
+        .order('created_at', { ascending: false });
+
+      const latestIds: string[] = [];
+      const seenTypes = new Set<string>();
+      for (const d of latestDocs ?? []) {
+        if (!seenTypes.has(d.doc_type)) {
+          seenTypes.add(d.doc_type);
+          latestIds.push(d.id);
+        }
+      }
+
+      if (latestIds.length > 0) {
+        await adminClient
+          .from('kyc_documents')
+          .update({
+            status: approved ? 'approved' : 'rejected',
+            reviewer_note: body.reviewerNote ?? null,
+            reviewed_by: adminRow.id,
+            reviewed_at: now,
+          })
+          .in('id', latestIds);
+      }
+
+      const { error: clientErr } = await adminClient
         .from('clients')
         .update({
           kyc_status: approved ? 'approved' : 'rejected',
@@ -137,14 +157,9 @@ export async function POST(request: Request) {
         })
         .eq('id', body.itemId);
 
-      await adminClient
-        .from('kyc_documents')
-        .update({
-          status: approved ? 'approved' : 'rejected',
-          reviewed_by: adminRow.id,
-          reviewed_at: now,
-        })
-        .eq('user_id', body.itemId);
+      if (clientErr) {
+        return NextResponse.json({ ok: false, error: clientErr.message }, { status: 500 });
+      }
 
       await adminClient.from('notifications').insert({
         user_id: body.itemId,
@@ -157,142 +172,208 @@ export async function POST(request: Request) {
           : body.reviewerNote ?? 'Revisa tus documentos en Mi Perfil.',
         link_url: '/perfil',
       });
-    } else {
-      if (body.documentId) {
-        const { data: updatedVehDoc } = await adminClient
-          .from('vehicle_documents')
-          .update({
-            status: approved ? 'approved' : 'rejected',
-            reviewer_note: body.reviewerNote ?? null,
-            reviewed_by: adminRow.id,
-            reviewed_at: now,
-          })
-          .eq('id', body.documentId)
-          .eq('vehicle_id', body.itemId)
-          .select('doc_type')
-          .maybeSingle();
 
-        const { data: allVehDocs } = await adminClient
-          .from('vehicle_documents')
-          .select('doc_type, status, created_at')
-          .eq('vehicle_id', body.itemId)
-          .order('created_at', { ascending: false });
+      return NextResponse.json({ ok: true, status: approved ? 'approved' : 'rejected' });
+    }
 
-        const latestVehByType = new Map<string, string>();
-        for (const d of allVehDocs ?? []) {
-          if (!latestVehByType.has(d.doc_type)) {
-            latestVehByType.set(d.doc_type, d.status);
-          }
-        }
-        const vehStatuses = Array.from(latestVehByType.values());
-        const hasRejected = vehStatuses.includes('rejected');
-        const allApproved = vehStatuses.length > 0 && vehStatuses.every((s) => s === 'approved');
-        const isCounterOffer = typeof body.dailyRateUsd === 'number' && body.dailyRateUsd > 0;
-        const nextVehStatus = hasRejected
-          ? 'rejected'
-          : allApproved
-            ? isCounterOffer
-              ? 'price_pending_host'
-              : 'approved'
-            : 'pending_review';
-
-        const vehicleUpdatePayload: Record<string, unknown> = {
-          status: nextVehStatus,
-          kyv_rejection_reason: hasRejected
-            ? body.reviewerNote ?? 'Uno o más recaudos requieren actualización.'
-            : null,
-          updated_at: now,
-        };
-        if (allApproved && isCounterOffer) {
-          vehicleUpdatePayload.daily_rate_usd = body.dailyRateUsd;
-        }
-
-        const { data: vehicleRow } = await adminClient
-          .from('vehicles')
-          .update(vehicleUpdatePayload)
-          .eq('id', body.itemId)
-          .select('host_id, make, model, daily_rate_usd')
-          .single();
-
-        if (vehicleRow?.host_id && (!approved || nextVehStatus === 'price_pending_host' || nextVehStatus === 'approved')) {
-          const vehDocLabel = getDocTypeLabel(updatedVehDoc?.doc_type ?? 'documento');
-          const assignedRate = Number(vehicleRow.daily_rate_usd ?? body.dailyRateUsd ?? 0);
-          await adminClient.from('notifications').insert({
-            user_id: vehicleRow.host_id,
-            type: nextVehStatus === 'rejected' ? 'kyv_rejected' : 'kyv_approved',
-            title:
-              nextVehStatus === 'approved'
-                ? `Vehículo aprobado y publicado: ${vehicleRow.make} ${vehicleRow.model}`
-                : nextVehStatus === 'price_pending_host'
-                  ? `Contraoferta de tarifa: ${vehicleRow.make} ${vehicleRow.model} ($${assignedRate}/24h)`
-                  : `Actualización requerida (${vehDocLabel}) · ${vehicleRow.make} ${vehicleRow.model}`,
-            body:
-              nextVehStatus === 'approved'
-                ? `Tu vehículo fue aprobado con la tarifa propuesta de $${assignedRate}/24h y ya está publicado.`
-                : nextVehStatus === 'price_pending_host'
-                  ? `Administración propuso una tarifa de $${assignedRate}/24h. Ingresa a Mis publicaciones para aceptar o contraofertar.`
-                  : body.reviewerNote ?? 'Revisa los documentos de tu vehículo.',
-            link_url: '/perfil?tab=carros',
-          });
-        }
-
-        return NextResponse.json({ ok: true, status: nextVehStatus });
-      }
-
-      const isCounterOffer = approved && typeof body.dailyRateUsd === 'number' && body.dailyRateUsd > 0;
-      const nextGlobalVehStatus = !approved
-        ? 'rejected'
-        : isCounterOffer
-          ? 'price_pending_host'
-          : 'approved';
-      const globalUpdatePayload: Record<string, unknown> = {
-        status: nextGlobalVehStatus,
-        kyv_rejection_reason: approved ? null : body.reviewerNote ?? 'Documentación rechazada.',
-        updated_at: now,
-      };
-      if (isCounterOffer) {
-        globalUpdatePayload.daily_rate_usd = body.dailyRateUsd;
-      }
-
-      const { data: vehicleRow } = await adminClient
+    // kind === 'vehiculo'
+    if (body.counterOfferOnly && typeof body.dailyRateUsd === 'number' && body.dailyRateUsd > 0) {
+      const { data: vehicleRow, error: vehErr } = await adminClient
         .from('vehicles')
-        .update(globalUpdatePayload)
+        .update({
+          daily_rate_usd: Math.round(body.dailyRateUsd),
+          status: 'price_pending_host',
+          updated_at: now,
+        })
         .eq('id', body.itemId)
         .select('host_id, make, model, daily_rate_usd')
         .single();
 
-      await adminClient
+      if (vehErr) {
+        return NextResponse.json({ ok: false, error: vehErr.message }, { status: 500 });
+      }
+
+      if (vehicleRow?.host_id) {
+        await adminClient.from('notifications').insert({
+          user_id: vehicleRow.host_id,
+          type: 'kyv_approved',
+          title: `Contraoferta de tarifa: ${vehicleRow.make} ${vehicleRow.model} ($${vehicleRow.daily_rate_usd}/24h)`,
+          body: `Administración propuso una tarifa de $${vehicleRow.daily_rate_usd}/24h. Ingresa a Validación de carros para aceptar o contraofertar.`,
+          link_url: '/perfil?tab=carros',
+        });
+      }
+
+      return NextResponse.json({ ok: true, status: 'price_pending_host' });
+    }
+
+    if (body.documentId) {
+      const { data: updatedVehDoc, error: vDocErr } = await adminClient
         .from('vehicle_documents')
         .update({
           status: approved ? 'approved' : 'rejected',
+          reviewer_note: body.reviewerNote ?? null,
           reviewed_by: adminRow.id,
           reviewed_at: now,
         })
-        .eq('vehicle_id', body.itemId);
+        .eq('id', body.documentId)
+        .eq('vehicle_id', body.itemId)
+        .select('doc_type')
+        .maybeSingle();
 
-      if (vehicleRow?.host_id) {
+      if (vDocErr) {
+        return NextResponse.json({ ok: false, error: vDocErr.message }, { status: 500 });
+      }
+
+      const { data: allVehDocs } = await adminClient
+        .from('vehicle_documents')
+        .select('doc_type, status, created_at')
+        .eq('vehicle_id', body.itemId)
+        .order('created_at', { ascending: false });
+
+      const latestVehByType = new Map<string, string>();
+      for (const d of allVehDocs ?? []) {
+        if (!latestVehByType.has(d.doc_type)) {
+          latestVehByType.set(d.doc_type, d.status);
+        }
+      }
+      const vehStatuses = Array.from(latestVehByType.values());
+      const hasRejected = vehStatuses.includes('rejected');
+      const allApproved = vehStatuses.length > 0 && vehStatuses.every((s) => s === 'approved');
+      const isCounterOffer = typeof body.dailyRateUsd === 'number' && body.dailyRateUsd > 0;
+      const nextVehStatus = hasRejected
+        ? 'rejected'
+        : allApproved
+          ? isCounterOffer
+            ? 'price_pending_host'
+            : 'approved'
+          : 'pending_review';
+
+      const vehicleUpdatePayload: Record<string, unknown> = {
+        status: nextVehStatus,
+        kyv_rejection_reason: hasRejected
+          ? body.reviewerNote ?? 'Uno o más recaudos requieren actualización.'
+          : null,
+        updated_at: now,
+      };
+      if (allApproved && isCounterOffer) {
+        vehicleUpdatePayload.daily_rate_usd = Math.round(body.dailyRateUsd!);
+      }
+
+      const { data: vehicleRow, error: vehErr } = await adminClient
+        .from('vehicles')
+        .update(vehicleUpdatePayload)
+        .eq('id', body.itemId)
+        .select('host_id, make, model, daily_rate_usd')
+        .single();
+
+      if (vehErr) {
+        return NextResponse.json({ ok: false, error: vehErr.message }, { status: 500 });
+      }
+
+      if (
+        vehicleRow?.host_id &&
+        (!approved || nextVehStatus === 'price_pending_host' || nextVehStatus === 'approved')
+      ) {
+        const vehDocLabel = getDocTypeLabel(updatedVehDoc?.doc_type ?? 'documento');
         const assignedRate = Number(vehicleRow.daily_rate_usd ?? body.dailyRateUsd ?? 0);
         await adminClient.from('notifications').insert({
           user_id: vehicleRow.host_id,
-          type: approved ? 'kyv_approved' : 'kyv_rejected',
+          type: nextVehStatus === 'rejected' ? 'kyv_rejected' : 'kyv_approved',
           title:
-            nextGlobalVehStatus === 'approved'
+            nextVehStatus === 'approved'
               ? `Vehículo aprobado y publicado: ${vehicleRow.make} ${vehicleRow.model}`
-              : nextGlobalVehStatus === 'price_pending_host'
+              : nextVehStatus === 'price_pending_host'
                 ? `Contraoferta de tarifa: ${vehicleRow.make} ${vehicleRow.model} ($${assignedRate}/24h)`
-                : `Publicación rechazada: ${vehicleRow.make} ${vehicleRow.model}`,
+                : `Actualización requerida (${vehDocLabel}) · ${vehicleRow.make} ${vehicleRow.model}`,
           body:
-            nextGlobalVehStatus === 'approved'
+            nextVehStatus === 'approved'
               ? `Tu vehículo fue aprobado con la tarifa propuesta de $${assignedRate}/24h y ya está publicado.`
-              : nextGlobalVehStatus === 'price_pending_host'
-                ? `Administración propuso una tarifa de $${assignedRate}/24h. Ingresa a Mis publicaciones para aceptar o contraofertar.`
+              : nextVehStatus === 'price_pending_host'
+                ? `Administración propuso una tarifa de $${assignedRate}/24h. Ingresa a Validación de carros para aceptar o contraofertar.`
                 : body.reviewerNote ?? 'Revisa los documentos de tu vehículo.',
           link_url: '/perfil?tab=carros',
         });
       }
+
+      return NextResponse.json({ ok: true, status: nextVehStatus });
     }
 
-    return NextResponse.json({ ok: true });
+    // Revisión global KYV: actualiza solo la última versión de cada doc_type
+    const { data: latestVehDocs } = await adminClient
+      .from('vehicle_documents')
+      .select('id, doc_type, created_at')
+      .eq('vehicle_id', body.itemId)
+      .order('created_at', { ascending: false });
+
+    const latestVehIds: string[] = [];
+    const seenVehTypes = new Set<string>();
+    for (const d of latestVehDocs ?? []) {
+      if (!seenVehTypes.has(d.doc_type)) {
+        seenVehTypes.add(d.doc_type);
+        latestVehIds.push(d.id);
+      }
+    }
+
+    if (latestVehIds.length > 0) {
+      await adminClient
+        .from('vehicle_documents')
+        .update({
+          status: approved ? 'approved' : 'rejected',
+          reviewer_note: body.reviewerNote ?? null,
+          reviewed_by: adminRow.id,
+          reviewed_at: now,
+        })
+        .in('id', latestVehIds);
+    }
+
+    const isCounterOffer = approved && typeof body.dailyRateUsd === 'number' && body.dailyRateUsd > 0;
+    const nextGlobalVehStatus = !approved
+      ? 'rejected'
+      : isCounterOffer
+        ? 'price_pending_host'
+        : 'approved';
+    const globalUpdatePayload: Record<string, unknown> = {
+      status: nextGlobalVehStatus,
+      kyv_rejection_reason: approved ? null : body.reviewerNote ?? 'Documentación rechazada.',
+      updated_at: now,
+    };
+    if (isCounterOffer) {
+      globalUpdatePayload.daily_rate_usd = Math.round(body.dailyRateUsd!);
+    }
+
+    const { data: vehicleRow, error: vehErr } = await adminClient
+      .from('vehicles')
+      .update(globalUpdatePayload)
+      .eq('id', body.itemId)
+      .select('host_id, make, model, daily_rate_usd')
+      .single();
+
+    if (vehErr) {
+      return NextResponse.json({ ok: false, error: vehErr.message }, { status: 500 });
+    }
+
+    if (vehicleRow?.host_id) {
+      const assignedRate = Number(vehicleRow.daily_rate_usd ?? body.dailyRateUsd ?? 0);
+      await adminClient.from('notifications').insert({
+        user_id: vehicleRow.host_id,
+        type: approved ? 'kyv_approved' : 'kyv_rejected',
+        title:
+          nextGlobalVehStatus === 'approved'
+            ? `Vehículo aprobado y publicado: ${vehicleRow.make} ${vehicleRow.model}`
+            : nextGlobalVehStatus === 'price_pending_host'
+              ? `Contraoferta de tarifa: ${vehicleRow.make} ${vehicleRow.model} ($${assignedRate}/24h)`
+              : `Publicación rechazada: ${vehicleRow.make} ${vehicleRow.model}`,
+        body:
+          nextGlobalVehStatus === 'approved'
+            ? `Tu vehículo fue aprobado con la tarifa propuesta de $${assignedRate}/24h y ya está publicado.`
+            : nextGlobalVehStatus === 'price_pending_host'
+              ? `Administración propuso una tarifa de $${assignedRate}/24h. Ingresa a Validación de carros para aceptar o contraofertar.`
+              : body.reviewerNote ?? 'Revisa los documentos de tu vehículo.',
+        link_url: '/perfil?tab=carros',
+      });
+    }
+
+    return NextResponse.json({ ok: true, status: nextGlobalVehStatus });
   } catch (err) {
     return NextResponse.json(
       { ok: false, error: err instanceof Error ? err.message : 'Error interno' },

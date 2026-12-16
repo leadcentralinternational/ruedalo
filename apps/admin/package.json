@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@ruedalo/db": "*",
+    "@ruedalo/domain": "*",
     "@ruedalo/types": "*",
     "lucide-react": "^0.553.0",
     "motion": "^12.23.24",

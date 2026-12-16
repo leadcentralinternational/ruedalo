@@ -88,7 +88,10 @@ export default function CameraCaptureInput({
       );
       if (!blob) throw new Error('No se pudo capturar la imagen.');
 
-      setPreviewUrl(URL.createObjectURL(blob));
+      setPreviewUrl((prev) => {
+        if (prev) URL.revokeObjectURL(prev);
+        return URL.createObjectURL(blob);
+      });
       const { storagePath } = await uploadInspectionCameraPhoto({
         userId,
         bookingId,

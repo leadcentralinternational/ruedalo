@@ -6,7 +6,10 @@ export async function GET(request: Request) {
   const { searchParams, origin } = new URL(request.url);
   const code = searchParams.get('code');
   const next = searchParams.get('next') ?? '/perfil';
-  const safeNext = next.startsWith('/') ? next : '/perfil';
+  const safeNext =
+    next.startsWith('/') && !next.startsWith('//') && !next.includes('\\')
+      ? next
+      : '/perfil';
 
   if (code) {
     const cookieStore = await cookies();
@@ -27,6 +30,12 @@ export async function GET(request: Request) {
 
     const { data, error } = await supabase.auth.exchangeCodeForSession(code);
     if (!error && data.user) {
+      const { data: isAdmin } = await supabase.rpc('is_admin');
+      if (isAdmin) {
+        await supabase.auth.signOut();
+        return NextResponse.redirect(`${origin}/ingresar?error=admin_account_blocked`);
+      }
+
       const fullName =
         (data.user.user_metadata?.full_name as string | undefined) ||
         (data.user.user_metadata?.name as string | undefined) ||

@@ -8,19 +8,18 @@ const nextConfig: NextConfig = {
   typescript: {
     ignoreBuildErrors: false,
   },
-  // Allow access to remote image placeholder.
+  // Allow Cloudflare R2 CDN, Supabase Storage, and HTTPS vehicle photos
   images: {
     remotePatterns: [
       {
         protocol: 'https',
-        hostname: 'picsum.photos',
-        port: '',
-        pathname: '/**', // This allows any path under the hostname
+        hostname: '**',
+        pathname: '/**',
       },
     ],
   },
   output: 'standalone',
-  transpilePackages: ['motion', '@ruedalo/db', '@ruedalo/types'],
+  transpilePackages: ['@ruedalo/db', '@ruedalo/domain', '@ruedalo/types'],
   webpack: (config, {dev}) => {
     // HMR is disabled in AI Studio via DISABLE_HMR env var.
     // Do not modify—file watching is disabled to prevent flickering during agent edits.

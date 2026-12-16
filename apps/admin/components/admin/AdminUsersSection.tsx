@@ -3,7 +3,7 @@
 import { useMemo, useState } from 'react';
 import { Search, X, UserCheck, Ban, CheckCircle2 } from 'lucide-react';
 import { formatCurrencyUsd, type AdminUserRecord } from '@/lib/admin-logic';
-import type { UserRole } from '@/lib/auth-verification';
+import type { UserRole } from '@/lib/admin-logic';
 import { DecisionStatusLabel } from './AdminStatusText';
 
 interface AdminUsersSectionProps {

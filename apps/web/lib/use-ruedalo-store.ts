@@ -111,29 +111,27 @@ export function useRuedaloStore() {
     try {
       const supabase = createBrowserSupabaseClient();
       const loadVehicles = async () => {
-        const [{ data }, { data: activeBookings }] = await Promise.all([
+        const [{ data }, { data: unavailableRanges }] = await Promise.all([
           supabase
             .from('vehicles')
-            .select('id, host_id, make, model, year, body_type, city, airport_delivery_available, daily_rate_usd, security_deposit_usd, seats, transmission, fuel_type, zone, vehicle_photos(public_url, is_cover, sort_order)')
+            .select('id, host_id, make, model, year, body_type, city, airport_delivery_available, daily_rate_usd, security_deposit_usd, daily_km_limit, seats, transmission, fuel_type, zone, description, vehicle_photos(public_url, is_cover, sort_order)')
             .eq('status', 'approved')
             .order('created_at', { ascending: false }),
-          supabase
-            .from('bookings')
-            .select('vehicle_id, trip_range')
-            .in('status', ['pending_payment', 'payment_under_review', 'confirmed', 'in_progress']),
+          supabase.rpc('get_vehicle_unavailable_ranges'),
         ]);
 
         if (!active) return;
 
-        if (activeBookings) {
+        if (Array.isArray(unavailableRanges)) {
           const grouped: Record<string, { start: string; end: string }[]> = {};
-          for (const b of activeBookings as { vehicle_id: string; trip_range: string }[]) {
-            const match = String(b.trip_range).match(/^[\[(]([^,]+),([^)\]]+)[\])]$/);
-            if (!match) continue;
-            const start = match[1].replace(/"/g, '').trim();
-            const end = match[2].replace(/"/g, '').trim();
-            if (!grouped[b.vehicle_id]) grouped[b.vehicle_id] = [];
-            grouped[b.vehicle_id].push({ start, end });
+          for (const r of unavailableRanges as {
+            vehicle_id: string;
+            start_at: string;
+            end_at: string;
+          }[]) {
+            if (!r.vehicle_id || !r.start_at || !r.end_at) continue;
+            if (!grouped[r.vehicle_id]) grouped[r.vehicle_id] = [];
+            grouped[r.vehicle_id].push({ start: r.start_at, end: r.end_at });
           }
           setBookedRangesByVehicle(grouped);
         }
@@ -142,8 +140,22 @@ export function useRuedaloStore() {
 
         const mapped: Vehicle[] = data.map((v: Record<string, unknown>) => {
           const body = String(v.body_type ?? 'sedan');
-          const category: VehicleCategory =
-            body === '4x4' ? '4x4' : body === 'suv' ? 'SUV' : 'Sedán';
+          const fuelRaw = String(v.fuel_type ?? 'Gasolina');
+          const fuelLower = fuelRaw.toLowerCase();
+          const fuel: Vehicle['fuel'] =
+            fuelLower.includes('eléctr') || fuelLower.includes('electr')
+              ? 'Eléctrico'
+              : fuelLower.includes('híbr') || fuelLower.includes('hybr')
+                ? 'Híbrido'
+                : 'Gasolina';
+          const category: Exclude<VehicleCategory, 'Todos' | 'Aeropuerto'> =
+            fuel === 'Eléctrico'
+              ? 'Eléctricos'
+              : body === '4x4' || body === 'pickup'
+                ? '4x4'
+                : body === 'suv' || body === 'van'
+                  ? 'SUV'
+                  : 'Sedán';
           const photos = ((v.vehicle_photos as { public_url: string; is_cover: boolean; sort_order?: number }[] | null) ?? [])
             .slice()
             .sort((a, b) => (a.is_cover === b.is_cover ? (a.sort_order ?? 0) - (b.sort_order ?? 0) : a.is_cover ? -1 : 1));
@@ -151,6 +163,7 @@ export function useRuedaloStore() {
             .map((p) => p.public_url)
             .filter((u): u is string => typeof u === 'string' && u.startsWith('http'));
           const imageUrl = validUrls[0] ?? CATEGORY_FALLBACK_IMAGE[category];
+          const kmLimit = Number(v.daily_km_limit ?? 300);
           return {
             id: String(v.id),
             title: `${v.make} ${v.model}`,
@@ -160,23 +173,23 @@ export function useRuedaloStore() {
             category,
             city: String(v.city ?? 'Caracas'),
             airportDelivery: Boolean(v.airport_delivery_available),
-            images: validUrls.length > 0 ? validUrls : [imageUrl],
             dailyRate: Number(v.daily_rate_usd ?? 0),
             depositAmount: Number(v.security_deposit_usd ?? 0),
             rating: 5.0,
             tripsCount: 0,
             seats: Number(v.seats ?? 5),
-            transmission: v.transmission === 'automatic' ? 'Automático' : 'Sincrónico',
-            fuel: (String(v.fuel_type ?? 'Gasolina') as Vehicle['fuel']),
-            mileagePolicy: '300 km/día incluidos',
+            transmission: v.transmission === 'manual' ? 'Sincrónico' : 'Automático',
+            fuel,
+            mileagePolicy: `${kmLimit} km/día incluidos`,
             imageUrl,
+            images: validUrls.length > 0 ? validUrls : [imageUrl],
             hostName: 'Anfitrión verificado',
             hostId: String(v.host_id ?? ''),
             hostTrips: 0,
             hostResponseMinutes: 15,
             instantBook: false,
             pickupZone: String(v.zone ?? v.city ?? 'Caracas'),
-            description: '',
+            description: String(v.description ?? ''),
             features: ['Verificado en RUEDALO'],
           };
         });

@@ -4,7 +4,7 @@ import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { createBrowserSupabaseClient } from '@ruedalo/db';
-import { getDocTypeLabel } from '@ruedalo/types';
+import { calculateAgeFromIsoDate, getDocTypeLabel } from '@ruedalo/types';
 import { uploadPrivateKyvDocument } from '@/lib/storage-client';
 import {
   LogOut,
@@ -20,9 +20,8 @@ import {
 import Navbar from '@/components/Navbar';
 import Footer from '@/components/Footer';
 import IdentityVerificationSection from '@/components/IdentityVerificationSection';
-import VehicleVerificationSection from '@/components/VehicleVerificationSection';
+import { useNotifications } from '@/components/NotificationsProvider';
 import { useAuthStore } from '@/lib/use-auth-store';
-import { useRuedaloStore } from '@/lib/use-ruedalo-store';
 import {
   computeIdentityProgress,
   getInitials,
@@ -69,17 +68,16 @@ export default function ProfilePageClient() {
   const searchParams = useSearchParams();
   const {
     user,
+    authLoading,
     identity,
-    vehicleVerifications,
     updateProfile,
     signOut,
     submitIdentityDocument,
     submitDriverLicense,
     submitMedicalSelfie,
     verifyPhone,
-    submitVehicleVerification,
   } = useAuthStore();
-  const { customVehicles } = useRuedaloStore();
+  const { lastEventTick } = useNotifications();
 
   const [activeTab, setActiveTab] = useState<ProfileTab>('identidad');
 
@@ -179,10 +177,41 @@ export default function ProfilePageClient() {
     };
 
     void loadDbProfileData();
+
+    const triggerRefresh = () => {
+      if (active) void loadDbProfileData();
+    };
+
+    const channel = supabase
+      .channel(`profile-live-${user.id}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'clients', filter: `id=eq.${user.id}` },
+        triggerRefresh
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'kyc_documents', filter: `user_id=eq.${user.id}` },
+        triggerRefresh
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'vehicles', filter: `host_id=eq.${user.id}` },
+        triggerRefresh
+      )
+      .subscribe();
+
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') triggerRefresh();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+
     return () => {
       active = false;
+      document.removeEventListener('visibilitychange', onVisible);
+      void supabase.removeChannel(channel);
     };
-  }, [user?.id, reloadTick]);
+  }, [user?.id, reloadTick, lastEventTick]);
 
   const dbDocStatuses = dbKycDocs.reduce<Record<string, string>>((acc, doc) => {
     acc[doc.doc_type] = doc.status;
@@ -214,6 +243,28 @@ export default function ProfilePageClient() {
   }, [tabQuery, docQuery, dbKycDocs.length]);
 
   const identityProgress = computeIdentityProgress(identity);
+
+  if (authLoading) {
+    return (
+      <div className="min-h-screen flex flex-col bg-white text-[#0F1E36]">
+        <Navbar />
+        <main className="flex-1 py-12">
+          <div className="max-w-[1200px] mx-auto px-4 sm:px-6 space-y-6 animate-pulse">
+            <div className="flex items-center gap-4">
+              <div className="w-14 h-14 rounded-2xl bg-[#F1F5F9]" />
+              <div className="space-y-2">
+                <div className="h-6 w-48 rounded bg-[#F1F5F9]" />
+                <div className="h-4 w-64 rounded bg-[#F1F5F9]" />
+              </div>
+            </div>
+            <div className="h-24 rounded-2xl bg-[#F8FAFC] border border-[#E2E8F0]" />
+            <div className="h-64 rounded-2xl bg-[#F8FAFC] border border-[#E2E8F0]" />
+          </div>
+        </main>
+        <Footer />
+      </div>
+    );
+  }
 
   if (!user) {
     return (
@@ -349,9 +400,9 @@ export default function ProfilePageClient() {
       ? identityProgress.total
       : [
         identity.phone.status !== 'pendiente',
-        Boolean(dbDocStatuses['id_front']),
-        Boolean(dbDocStatuses['license_front']),
-        Boolean(dbDocStatuses['selfie_with_id']),
+        dbDocStatuses['id_front'] === 'approved' || dbDocStatuses['id_front'] === 'pending_review',
+        dbDocStatuses['license_front'] === 'approved' || dbDocStatuses['license_front'] === 'pending_review',
+        dbDocStatuses['selfie_with_id'] === 'approved' || dbDocStatuses['selfie_with_id'] === 'pending_review',
       ].filter(Boolean).length;
 
   const handleSaveProfile = async (e: React.FormEvent) => {
@@ -365,35 +416,16 @@ export default function ProfilePageClient() {
     }
 
     if (editBirthDate) {
-      const birth = new Date(editBirthDate);
-      const today = new Date();
-      let age = today.getFullYear() - birth.getFullYear();
-      const m = today.getMonth() - birth.getMonth();
-      if (m < 0 || (m === 0 && today.getDate() < birth.getDate())) {
-        age -= 1;
-      }
+      const age = calculateAgeFromIsoDate(editBirthDate);
       if (Number.isNaN(age) || age < 21) {
         setProfileError('Debes tener al menos 21 años para alquilar o publicar en RUEDALO.');
         return;
       }
     }
 
-    const supabase = createBrowserSupabaseClient();
-    await supabase
-      .from('clients')
-      .update({
-        first_name: currentFirstName.trim(),
-        last_name: currentLastName.trim(),
-        full_name: currentName,
-        phone_whatsapp: currentPhone.trim(),
-        birth_date: editBirthDate || null,
-        national_id_type: editDocType,
-        national_id_number: editDocNumber.trim() || null,
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', user.id);
-
     await updateProfile({
+      firstName: currentFirstName.trim(),
+      lastName: currentLastName.trim(),
       fullName: currentName,
       phone: currentPhone.trim(),
       city: currentCity.trim(),
@@ -443,8 +475,8 @@ export default function ProfilePageClient() {
 
             <button
               type="button"
-              onClick={() => {
-                signOut();
+              onClick={async () => {
+                await signOut();
                 router.push('/ingresar');
               }}
               className="min-h-[42px] px-4 py-2 rounded-lg border border-[#CBD5E1] text-xs font-semibold text-[#0F1E36] hover:bg-[#F8FAFC] inline-flex items-center justify-center gap-2 self-start md:self-auto transition-colors whitespace-nowrap shrink-0"
@@ -705,37 +737,37 @@ export default function ProfilePageClient() {
                           </div>
                         )}
 
-                              {veh.status === 'approved' && (
-                                <div className="flex justify-end">
-                                  <button
-                                    type="button"
-                                    disabled={vehicleActionBusyId === veh.id}
-                                    onClick={() => void handleVehicleStatusChange(veh.id, 'paused')}
-                                    className="min-h-[34px] px-3.5 py-1.5 rounded-lg border border-[#CBD5E1] bg-white hover:bg-[#F8FAFC] text-[#0F1E36] text-xs font-semibold transition-colors disabled:opacity-50"
-                                  >
-                                    {vehicleActionBusyId === veh.id ? 'Pausando...' : 'Pausar publicación'}
-                                  </button>
-                                </div>
-                              )}
+                        {veh.status === 'approved' && (
+                          <div className="flex justify-end">
+                            <button
+                              type="button"
+                              disabled={vehicleActionBusyId === veh.id}
+                              onClick={() => void handleVehicleStatusChange(veh.id, 'paused')}
+                              className="min-h-[34px] px-3.5 py-1.5 rounded-lg border border-[#CBD5E1] bg-white hover:bg-[#F8FAFC] text-[#0F1E36] text-xs font-semibold transition-colors disabled:opacity-50"
+                            >
+                              {vehicleActionBusyId === veh.id ? 'Pausando...' : 'Pausar publicación'}
+                            </button>
+                          </div>
+                        )}
 
-                              {veh.status === 'paused' && (
-                                <div className="flex justify-end">
-                                  <button
-                                    type="button"
-                                    disabled={vehicleActionBusyId === veh.id}
-                                    onClick={() => void handleVehicleStatusChange(veh.id, 'approved')}
-                                    className="min-h-[34px] px-3.5 py-1.5 rounded-lg bg-[#00B4D8] hover:bg-[#00A2C4] text-[#0F1E36] text-xs font-semibold transition-colors disabled:opacity-50"
-                                  >
-                                    {vehicleActionBusyId === veh.id ? 'Reactivando...' : 'Reactivar publicación'}
-                                  </button>
-                                </div>
-                              )}
-                            </div>
-                    ))}
+                        {veh.status === 'paused' && (
+                          <div className="flex justify-end">
+                            <button
+                              type="button"
+                              disabled={vehicleActionBusyId === veh.id}
+                              onClick={() => void handleVehicleStatusChange(veh.id, 'approved')}
+                              className="min-h-[34px] px-3.5 py-1.5 rounded-lg bg-[#00B4D8] hover:bg-[#00A2C4] text-[#0F1E36] text-xs font-semibold transition-colors disabled:opacity-50"
+                            >
+                              {vehicleActionBusyId === veh.id ? 'Reactivando...' : 'Reactivar publicación'}
+                            </button>
                           </div>
                         )}
                       </div>
-                    )}
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
 
             {activeTab === 'carros' && (
               <div className="space-y-4">
@@ -786,17 +818,16 @@ export default function ProfilePageClient() {
                               </p>
                             </div>
                             <span
-                              className={`text-xs font-semibold px-3 py-1 rounded-full self-start sm:self-auto ${
-                                veh.status === 'approved'
-                                  ? 'bg-[#F0FDFA] text-[#0086A8]'
-                                  : veh.status === 'price_pending_host'
-                                    ? 'bg-[#E6F9FD] text-[#0F1E36]'
-                                    : veh.status === 'paused'
-                                      ? 'bg-[#FEF3C7] text-[#92400E]'
-                                      : veh.status === 'rejected'
-                                        ? 'bg-red-50 text-red-700'
-                                        : 'bg-[#F1F5F9] text-[#2B4C7E]'
-                              }`}
+                              className={`text-xs font-semibold px-3 py-1 rounded-full self-start sm:self-auto ${veh.status === 'approved'
+                                ? 'bg-[#F0FDFA] text-[#0086A8]'
+                                : veh.status === 'price_pending_host'
+                                  ? 'bg-[#E6F9FD] text-[#0F1E36]'
+                                  : veh.status === 'paused'
+                                    ? 'bg-[#FEF3C7] text-[#92400E]'
+                                    : veh.status === 'rejected'
+                                      ? 'bg-red-50 text-red-700'
+                                      : 'bg-[#F1F5F9] text-[#2B4C7E]'
+                                }`}
                             >
                               {veh.status === 'approved'
                                 ? 'Publicado'
@@ -879,13 +910,12 @@ export default function ProfilePageClient() {
                                           </p>
                                         </div>
                                         <span
-                                          className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold shrink-0 self-start sm:self-auto ${
-                                            isApproved
-                                              ? 'bg-[#E6F9FD] text-[#0086A8]'
-                                              : isRejected
-                                                ? 'bg-red-50 text-red-700'
-                                                : 'bg-[#F1F5F9] text-[#475569]'
-                                          }`}
+                                          className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold shrink-0 self-start sm:self-auto ${isApproved
+                                            ? 'bg-[#E6F9FD] text-[#0086A8]'
+                                            : isRejected
+                                              ? 'bg-red-50 text-red-700'
+                                              : 'bg-[#F1F5F9] text-[#475569]'
+                                            }`}
                                         >
                                           {isApproved
                                             ? 'Aprobado'
@@ -1005,159 +1035,159 @@ export default function ProfilePageClient() {
                   <div>
                     <label
                       htmlFor="prof-last-name"
-                              className="block text-xs font-medium text-[#0F1E36]"
-                            >
-                              Apellidos
-                            </label>
-                            <input
-                              id="prof-last-name"
-                              type="text"
-                              value={currentLastName}
-                              onChange={(e) => {
-                                setEditLastName(e.target.value);
-                                setSavedNotice(false);
-                              }}
-                              className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#2B4C7E]"
-                            />
-                          </div>
+                      className="block text-xs font-medium text-[#0F1E36]"
+                    >
+                      Apellidos
+                    </label>
+                    <input
+                      id="prof-last-name"
+                      type="text"
+                      value={currentLastName}
+                      onChange={(e) => {
+                        setEditLastName(e.target.value);
+                        setSavedNotice(false);
+                      }}
+                      className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#2B4C7E]"
+                    />
+                  </div>
 
-                          <div>
-                            <label
-                              htmlFor="prof-phone"
-                              className="block text-xs font-medium text-[#0F1E36]"
-                            >
-                              Teléfono / WhatsApp
-                            </label>
-                            <input
-                              id="prof-phone"
-                              type="tel"
-                              value={currentPhone}
-                              onChange={(e) => {
-                                setEditPhone(e.target.value);
-                                setSavedNotice(false);
-                              }}
-                              className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#2B4C7E]"
-                            />
-                          </div>
-                        </div>
+                  <div>
+                    <label
+                      htmlFor="prof-phone"
+                      className="block text-xs font-medium text-[#0F1E36]"
+                    >
+                      Teléfono / WhatsApp
+                    </label>
+                    <input
+                      id="prof-phone"
+                      type="tel"
+                      value={currentPhone}
+                      onChange={(e) => {
+                        setEditPhone(e.target.value);
+                        setSavedNotice(false);
+                      }}
+                      className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#2B4C7E]"
+                    />
+                  </div>
+                </div>
 
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                          <div>
-                            <label
-                              htmlFor="prof-city"
-                              className="block text-xs font-medium text-[#0F1E36]"
-                            >
-                              Ciudad principal
-                            </label>
-                            <input
-                              id="prof-city"
-                              type="text"
-                              value={currentCity}
-                              onChange={(e) => {
-                                setEditCity(e.target.value);
-                                setSavedNotice(false);
-                              }}
-                              className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#2B4C7E]"
-                            />
-                          </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label
+                      htmlFor="prof-city"
+                      className="block text-xs font-medium text-[#0F1E36]"
+                    >
+                      Ciudad principal
+                    </label>
+                    <input
+                      id="prof-city"
+                      type="text"
+                      value={currentCity}
+                      onChange={(e) => {
+                        setEditCity(e.target.value);
+                        setSavedNotice(false);
+                      }}
+                      className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#2B4C7E]"
+                    />
+                  </div>
 
-                          <div>
-                            <label
-                              htmlFor="prof-role"
-                              className="block text-xs font-medium text-[#0F1E36]"
-                            >
-                              Perfil en RUEDALO
-                            </label>
-                            <select
-                              id="prof-role"
-                              value={currentRole}
-                              onChange={(e) => {
-                                setEditRole(e.target.value as UserRole);
-                                setSavedNotice(false);
-                              }}
-                              className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] bg-white border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#2B4C7E]"
-                            >
-                              <option value="conductor">Conductor (Alquilar)</option>
-                              <option value="anfitrion">Anfitrión (Publicar carros)</option>
-                              <option value="ambos">Conductor y Anfitrión</option>
-                            </select>
-                          </div>
-                        </div>
+                  <div>
+                    <label
+                      htmlFor="prof-role"
+                      className="block text-xs font-medium text-[#0F1E36]"
+                    >
+                      Perfil en RUEDALO
+                    </label>
+                    <select
+                      id="prof-role"
+                      value={currentRole}
+                      onChange={(e) => {
+                        setEditRole(e.target.value as UserRole);
+                        setSavedNotice(false);
+                      }}
+                      className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] bg-white border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#2B4C7E]"
+                    >
+                      <option value="conductor">Conductor (Alquilar)</option>
+                      <option value="anfitrion">Anfitrión (Publicar carros)</option>
+                      <option value="ambos">Conductor y Anfitrión</option>
+                    </select>
+                  </div>
+                </div>
 
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                          <div>
-                            <label
-                              htmlFor="prof-birth"
-                              className="block text-xs font-medium text-[#0F1E36]"
-                            >
-                              Fecha de nacimiento (mín. 21 años)
-                            </label>
-                            <input
-                              id="prof-birth"
-                              type="date"
-                              value={editBirthDate}
-                              onChange={(e) => {
-                                setEditBirthDate(e.target.value);
-                                setSavedNotice(false);
-                              }}
-                              className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#2B4C7E]"
-                            />
-                          </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div>
+                    <label
+                      htmlFor="prof-birth"
+                      className="block text-xs font-medium text-[#0F1E36]"
+                    >
+                      Fecha de nacimiento (mín. 21 años)
+                    </label>
+                    <input
+                      id="prof-birth"
+                      type="date"
+                      value={editBirthDate}
+                      onChange={(e) => {
+                        setEditBirthDate(e.target.value);
+                        setSavedNotice(false);
+                      }}
+                      className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#2B4C7E]"
+                    />
+                  </div>
 
-                          <div>
-                            <label
-                              htmlFor="prof-doc-type"
-                              className="block text-xs font-medium text-[#0F1E36]"
-                            >
-                              Tipo de documento
-                            </label>
-                            <select
-                              id="prof-doc-type"
-                              value={editDocType}
-                              onChange={(e) => {
-                                setEditDocType(e.target.value as 'V' | 'E' | 'P');
-                                setSavedNotice(false);
-                              }}
-                              className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] bg-white border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#2B4C7E]"
-                            >
-                              <option value="V">Cédula (V)</option>
-                              <option value="E">Cédula Extranjero (E)</option>
-                              <option value="P">Pasaporte (P)</option>
-                            </select>
-                          </div>
+                  <div>
+                    <label
+                      htmlFor="prof-doc-type"
+                      className="block text-xs font-medium text-[#0F1E36]"
+                    >
+                      Tipo de documento
+                    </label>
+                    <select
+                      id="prof-doc-type"
+                      value={editDocType}
+                      onChange={(e) => {
+                        setEditDocType(e.target.value as 'V' | 'E' | 'P');
+                        setSavedNotice(false);
+                      }}
+                      className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] bg-white border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#2B4C7E]"
+                    >
+                      <option value="V">Cédula (V)</option>
+                      <option value="E">Cédula Extranjero (E)</option>
+                      <option value="P">Pasaporte (P)</option>
+                    </select>
+                  </div>
 
-                          <div>
-                            <label
-                              htmlFor="prof-doc-number"
-                              className="block text-xs font-medium text-[#0F1E36]"
-                            >
-                              Número de Cédula / Pasaporte
-                            </label>
-                            <input
-                              id="prof-doc-number"
-                              type="text"
-                              value={editDocNumber}
-                              onChange={(e) => {
-                                setEditDocNumber(e.target.value);
-                                setSavedNotice(false);
-                              }}
-                              placeholder="Ej. 24567890"
-                              className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#2B4C7E]"
-                            />
-                          </div>
-                        </div>
+                  <div>
+                    <label
+                      htmlFor="prof-doc-number"
+                      className="block text-xs font-medium text-[#0F1E36]"
+                    >
+                      Número de Cédula / Pasaporte
+                    </label>
+                    <input
+                      id="prof-doc-number"
+                      type="text"
+                      value={editDocNumber}
+                      onChange={(e) => {
+                        setEditDocNumber(e.target.value);
+                        setSavedNotice(false);
+                      }}
+                      placeholder="Ej. 24567890"
+                      className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#2B4C7E]"
+                    />
+                  </div>
+                </div>
 
-                        <div className="pt-2">
-                          <button
-                            type="submit"
-                            className="min-h-[44px] px-6 py-2.5 rounded-xl bg-[#0F1E36] hover:bg-[#2B4C7E] text-white text-sm font-semibold transition-colors"
-                          >
-                            Guardar cambios
-                          </button>
-                        </div>
-                      </form>
-                )}
-              </div>
+                <div className="pt-2">
+                  <button
+                    type="submit"
+                    className="min-h-[44px] px-6 py-2.5 rounded-xl bg-[#0F1E36] hover:bg-[#2B4C7E] text-white text-sm font-semibold transition-colors"
+                  >
+                    Guardar cambios
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
         </div>
       </main>
 

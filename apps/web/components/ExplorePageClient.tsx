@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { Search, MapPin, Calendar, X } from 'lucide-react';
 import Navbar from '@/components/Navbar';
@@ -40,6 +40,11 @@ export default function ExplorePageClient() {
   const [sortBy, setSortBy] = useState<SortOption>('recomendados');
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [selectedVehicle, setSelectedVehicle] = useState<Vehicle | null>(null);
+
+  useEffect(() => {
+    setQuery(initialCity);
+    setSelectedCategory(initialCategory);
+  }, [initialCity, initialCategory]);
 
   const filteredVehicles = useMemo(
     () =>

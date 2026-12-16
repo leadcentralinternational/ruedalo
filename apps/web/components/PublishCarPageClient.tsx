@@ -7,12 +7,11 @@ import { useSearchParams } from 'next/navigation';
 import { CheckCircle2, ShieldCheck, ArrowRight, Check, Upload, Lock, ChevronLeft, ChevronRight, X } from 'lucide-react';
 import Navbar from '@/components/Navbar';
 import Footer from '@/components/Footer';
+import { useNotifications } from '@/components/NotificationsProvider';
 import { createBrowserSupabaseClient } from '@ruedalo/db';
 import { uploadPrivateKyvDocument, uploadVehiclePhotoToR2 } from '@/lib/storage-client';
 import { useAuthStore } from '@/lib/use-auth-store';
-import { useRuedaloStore } from '@/lib/use-ruedalo-store';
 import {
-  calculateHostEarnings,
   validateHostListingForm,
   type FuelType,
   type HostListingFormInput,
@@ -34,8 +33,8 @@ const VALID_HOST_CATEGORIES: HostCategory[] = [
 
 export default function PublishCarPageClient() {
   const searchParams = useSearchParams();
-  const { user } = useAuthStore();
-  const { publishVehicle } = useRuedaloStore();
+  const { user, authLoading } = useAuthStore();
+  const { lastEventTick } = useNotifications();
 
   const rawCategory = searchParams.get('categoria') as HostCategory | null;
   const initialCategory: HostCategory =
@@ -107,14 +106,10 @@ export default function PublishCarPageClient() {
     return () => {
       active = false;
     };
-  }, [user?.id]);
+  }, [user?.id, lastEventTick]);
 
   const parsedRate = Number(form.dailyRate) || 0;
   const hostNetDaily = Math.round(parsedRate * 0.8);
-  const monthlyEstimate = calculateHostEarnings({
-    dailyRate: parsedRate,
-    daysPerMonth: 12,
-  });
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -155,13 +150,11 @@ export default function PublishCarPageClient() {
 
     try {
       const supabasePre = createBrowserSupabaseClient();
-      const { data: existingPlate } = await supabasePre
-        .from('vehicles')
-        .select('id')
-        .eq('plate', normalizedPlate)
-        .maybeSingle();
+      const { data: plateExists } = await supabasePre.rpc('check_plate_exists', {
+        p_plate: normalizedPlate,
+      });
 
-      if (existingPlate) {
+      if (plateExists) {
         setErrors({ plate: 'Ya existe un vehículo registrado con esta placa en el sistema.' });
         setIsPublishing(false);
         return;
@@ -208,6 +201,7 @@ export default function PublishCarPageClient() {
             airport_delivery_available: form.airportDelivery,
             daily_rate_usd: rateNum,
             security_deposit_usd: Math.max(120, Math.round(rateNum * 2)),
+            description: form.description.trim(),
             terms_accepted_at: new Date().toISOString(),
           })
           .select('id')
@@ -301,6 +295,22 @@ export default function PublishCarPageClient() {
     setErrors({});
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
+
+  if (authLoading || (user && kycStatus === null)) {
+    return (
+      <div className="min-h-screen flex flex-col bg-white text-[#0F1E36]">
+        <Navbar />
+        <main className="flex-1 py-12">
+          <div className="max-w-[1100px] mx-auto px-4 sm:px-6 space-y-6 animate-pulse">
+            <div className="h-9 w-72 rounded bg-[#F1F5F9]" />
+            <div className="h-4 w-96 max-w-full rounded bg-[#F1F5F9]" />
+            <div className="h-96 rounded-2xl bg-[#F8FAFC] border border-[#E2E8F0]" />
+          </div>
+        </main>
+        <Footer />
+      </div>
+    );
+  }
 
   if (!user) {
     return (
@@ -433,7 +443,15 @@ export default function PublishCarPageClient() {
                   type="button"
                   onClick={() => {
                     setPublishedVehicle(null);
-                    setForm({
+                    photoPreviewUrls.forEach((u) => URL.revokeObjectURL(u));
+                    setPhotoFiles([]);
+                    setPhotoPreviewUrls([]);
+                    setBannerIndex(0);
+                    setPlate('');
+                    setTitleDocFile(null);
+                    setRcvDocFile(null);
+                    setAcceptedTerms(false);
+                    setForm((prev) => ({
                       brand: '',
                       model: '',
                       year: '2024',
@@ -444,10 +462,10 @@ export default function PublishCarPageClient() {
                       dailyRate: '85',
                       seats: '5',
                       airportDelivery: true,
-                      hostName: '',
-                      hostPhone: '',
+                      hostName: prev.hostName,
+                      hostPhone: prev.hostPhone,
                       description: '',
-                    });
+                    }));
                   }}
                   className="min-h-[46px] px-5 py-3 rounded-xl border border-[#CBD5E1] bg-white text-[#0F1E36] text-sm font-medium hover:bg-[#F8FAFC] transition-colors"
                 >
@@ -888,6 +906,7 @@ export default function PublishCarPageClient() {
                               src={url}
                               alt={`Foto ${idx + 1}`}
                               fill
+                              unoptimized
                               sizes="120px"
                               className="object-cover"
                             />
@@ -895,6 +914,7 @@ export default function PublishCarPageClient() {
                               type="button"
                               aria-label={`Quitar foto ${idx + 1}`}
                               onClick={() => {
+                                URL.revokeObjectURL(url);
                                 setPhotoFiles((prev) => prev.filter((_, i) => i !== idx));
                                 setPhotoPreviewUrls((prev) => prev.filter((_, i) => i !== idx));
                                 setBannerIndex(0);
@@ -1031,6 +1051,7 @@ export default function PublishCarPageClient() {
                           src={photoPreviewUrls[bannerIndex] ?? photoPreviewUrls[0]}
                           alt={`Banner del vehículo - foto ${bannerIndex + 1}`}
                           fill
+                          unoptimized
                           sizes="(max-width: 1024px) 100vw, 480px"
                           className="object-cover"
                         />
