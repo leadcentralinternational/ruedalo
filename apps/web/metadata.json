@@ -1,6 +1,0 @@
-{
-  "name": "RENTALO",
-  "description": "Alquila carros verificados directo de sus dueños. Sin filas, con pago protegido y depósito reembolsable.",
-  "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
-}

@@ -1,121 +1,126 @@
 import { NextResponse } from 'next/server';
-import { cookies } from 'next/headers';
-import { createAdminServiceClient, createServerSupabaseClient } from '@ruedalo/db';
+import { requireActiveAdmin } from '@/lib/server-admin-auth';
 
 export const dynamic = 'force-dynamic';
 
-async function getActiveAdmin() {
-  const cookieStore = await cookies();
-  const userClient = createServerSupabaseClient({
-    getAll() {
-      return cookieStore.getAll();
-    },
-    setAll(cookiesToSet) {
-      cookiesToSet.forEach(({ name, value, options }) => {
-        try {
-          cookieStore.set(name, value, options);
-        } catch {
-          // Ignored
-        }
-      });
-    },
-  });
-
-  const { data: authData } = await userClient.auth.getUser();
-  if (!authData.user) return null;
-
-  const adminClient = createAdminServiceClient();
-  const { data: adminRow } = await adminClient
-    .from('users')
-    .select('id, is_active')
-    .eq('id', authData.user.id)
-    .maybeSingle();
-
-  if (!adminRow || !adminRow.is_active) return null;
-  return { adminId: adminRow.id, adminClient };
-}
-
 export async function GET() {
-  const ctx = await getActiveAdmin();
-  if (!ctx) {
-    return NextResponse.json({ ok: false, error: 'No autorizado' }, { status: 403 });
-  }
+  try {
+    const auth = await requireActiveAdmin();
+    if (!auth.ok) return auth.response;
 
-  const { data, error } = await ctx.adminClient
-    .from('payment_methods')
-    .select('*')
-    .order('created_at', { ascending: false });
+    const { data, error } = await auth.ctx.adminClient
+      .from('payment_methods')
+      .select('*')
+      .order('created_at', { ascending: true });
 
-  if (error) {
-    return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
+    if (error) {
+      return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
+    }
+    return NextResponse.json({ ok: true, items: data ?? [] });
+  } catch (err) {
+    return NextResponse.json(
+      { ok: false, error: err instanceof Error ? err.message : 'Error interno' },
+      { status: 500 }
+    );
   }
-  return NextResponse.json({ ok: true, items: data ?? [] });
 }
 
 export async function POST(request: Request) {
-  const ctx = await getActiveAdmin();
-  if (!ctx) {
-    return NextResponse.json({ ok: false, error: 'No autorizado' }, { status: 403 });
-  }
+  try {
+    const auth = await requireActiveAdmin();
+    if (!auth.ok) return auth.response;
 
-  const body = (await request.json()) as {
-    name?: string;
-    fields?: { label: string; value: string }[];
-  };
+    const body = (await request.json()) as {
+      name?: string;
+      fields?: { label: string; value: string }[];
+    };
 
-  if (!body.name?.trim()) {
-    return NextResponse.json({ ok: false, error: 'Nombre requerido' }, { status: 400 });
-  }
+    const cleanName = body.name?.trim() ?? '';
+    const cleanFields = (body.fields ?? [])
+      .map((f) => ({ label: f.label.trim(), value: f.value.trim() }))
+      .filter((f) => f.label && f.value);
 
-  const cleanFields = (body.fields ?? [])
-    .filter((f) => f.label?.trim() && f.value?.trim())
-    .map((f) => ({ label: f.label.trim(), value: f.value.trim() }));
+    if (cleanName.length < 2 || cleanFields.length === 0) {
+      return NextResponse.json(
+        { ok: false, error: 'Ingresa un nombre de método y al menos un campo con título y contenido.' },
+        { status: 400 }
+      );
+    }
 
-  if (cleanFields.length === 0) {
+    const { data, error } = await auth.ctx.adminClient
+      .from('payment_methods')
+      .insert({
+        name: cleanName,
+        fields_json: cleanFields,
+        is_active: true,
+        created_by: auth.ctx.adminRow.id,
+      })
+      .select('*')
+      .single();
+
+    if (error) {
+      return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
+    }
+    return NextResponse.json({ ok: true, item: data });
+  } catch (err) {
     return NextResponse.json(
-      { ok: false, error: 'Agrega al menos un campo con título y contenido' },
-      { status: 400 }
+      { ok: false, error: err instanceof Error ? err.message : 'Error interno' },
+      { status: 500 }
     );
   }
+}
 
-  const { data, error } = await ctx.adminClient
-    .from('payment_methods')
-    .insert({
-      name: body.name.trim(),
-      fields_json: cleanFields,
-      is_active: true,
-      created_by: ctx.adminId,
-    })
-    .select('*')
-    .single();
+export async function PATCH(request: Request) {
+  try {
+    const auth = await requireActiveAdmin();
+    if (!auth.ok) return auth.response;
 
-  if (error) {
-    return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
+    const body = (await request.json()) as { id?: string; is_active?: boolean };
+    if (!body.id || typeof body.is_active !== 'boolean') {
+      return NextResponse.json({ ok: false, error: 'Datos inválidos' }, { status: 400 });
+    }
+
+    const { error } = await auth.ctx.adminClient
+      .from('payment_methods')
+      .update({ is_active: body.is_active, updated_at: new Date().toISOString() })
+      .eq('id', body.id);
+
+    if (error) {
+      return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
+    }
+    return NextResponse.json({ ok: true });
+  } catch (err) {
+    return NextResponse.json(
+      { ok: false, error: err instanceof Error ? err.message : 'Error interno' },
+      { status: 500 }
+    );
   }
-
-  return NextResponse.json({ ok: true, item: data });
 }
 
 export async function DELETE(request: Request) {
-  const ctx = await getActiveAdmin();
-  if (!ctx) {
-    return NextResponse.json({ ok: false, error: 'No autorizado' }, { status: 403 });
+  try {
+    const auth = await requireActiveAdmin();
+    if (!auth.ok) return auth.response;
+
+    const { searchParams } = new URL(request.url);
+    const id = searchParams.get('id');
+    if (!id) {
+      return NextResponse.json({ ok: false, error: 'Falta id' }, { status: 400 });
+    }
+
+    const { error } = await auth.ctx.adminClient
+      .from('payment_methods')
+      .delete()
+      .eq('id', id);
+
+    if (error) {
+      return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
+    }
+    return NextResponse.json({ ok: true });
+  } catch (err) {
+    return NextResponse.json(
+      { ok: false, error: err instanceof Error ? err.message : 'Error interno' },
+      { status: 500 }
+    );
   }
-
-  const { searchParams } = new URL(request.url);
-  const id = searchParams.get('id');
-  if (!id) {
-    return NextResponse.json({ ok: false, error: 'ID requerido' }, { status: 400 });
-  }
-
-  const { error } = await ctx.adminClient
-    .from('payment_methods')
-    .delete()
-    .eq('id', id);
-
-  if (error) {
-    return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
-  }
-
-  return NextResponse.json({ ok: true });
 }

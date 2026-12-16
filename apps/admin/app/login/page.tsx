@@ -176,7 +176,7 @@ function AdminLoginContent() {
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="admin@rentalo.com"
+                placeholder="admin@ruedalo.com"
                 className="w-full min-h-[44px] pl-10 pr-3.5 py-2 text-sm border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#2B4C7E]"
               />
             </div>

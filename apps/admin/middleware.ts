@@ -6,6 +6,7 @@ const PUBLIC_PATHS = [
   '/auth/callback',
   '/api/health',
   '/api/auth/bootstrap-status',
+  '/api/cron/daily-maintenance',
   '/assets',
   '/images',
 ];
@@ -43,9 +44,21 @@ export async function middleware(request: NextRequest) {
 
     const { data } = await supabase.auth.getUser();
     if (!data.user) {
+      if (pathname.startsWith('/api/')) {
+        return NextResponse.json(
+          { ok: false, error: 'No autenticado' },
+          { status: 401 }
+        );
+      }
       return NextResponse.redirect(new URL('/login', request.url));
     }
   } catch {
+    if (pathname.startsWith('/api/')) {
+      return NextResponse.json(
+        { ok: false, error: 'Error de autenticación' },
+        { status: 401 }
+      );
+    }
     return NextResponse.redirect(new URL('/login', request.url));
   }
 

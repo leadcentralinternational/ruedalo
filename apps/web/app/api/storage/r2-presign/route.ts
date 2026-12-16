@@ -1,5 +1,10 @@
 import { NextResponse } from 'next/server';
-import { createR2PresignedPutUrl, isR2Configured } from '@ruedalo/db';
+import { cookies } from 'next/headers';
+import {
+  createR2PresignedPutUrl,
+  createServerSupabaseClient,
+  isR2Configured,
+} from '@ruedalo/db';
 
 const ALLOWED_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 
@@ -12,6 +17,30 @@ export async function POST(request: Request) {
   }
 
   try {
+    const cookieStore = await cookies();
+    const supabase = createServerSupabaseClient({
+      getAll() {
+        return cookieStore.getAll();
+      },
+      setAll(cookiesToSet) {
+        cookiesToSet.forEach(({ name, value, options }) => {
+          try {
+            cookieStore.set(name, value, options);
+          } catch {
+            // Ignored when headers already sent
+          }
+        });
+      },
+    });
+
+    const { data: authData } = await supabase.auth.getUser();
+    if (!authData.user) {
+      return NextResponse.json(
+        { ok: false, error: 'Debes iniciar sesión para subir fotos.' },
+        { status: 401 }
+      );
+    }
+
     const body = (await request.json()) as {
       fileName?: string;
       contentType?: string;
@@ -27,8 +56,8 @@ export async function POST(request: Request) {
     }
 
     const safeName = (body.fileName ?? 'vehicle-photo.jpg').replace(/[^a-zA-Z0-9._-]/g, '_');
-    const folder = (body.vehicleId ?? 'demo').replace(/[^a-zA-Z0-9_-]/g, '');
-    const objectKey = `vehicles/${folder}/${Date.now()}-${safeName}`;
+    const folder = (body.vehicleId ?? 'upload').replace(/[^a-zA-Z0-9_-]/g, '');
+    const objectKey = `vehicles/${authData.user.id}/${folder}/${Date.now()}-${safeName}`;
 
     const presigned = await createR2PresignedPutUrl({
       objectKey,

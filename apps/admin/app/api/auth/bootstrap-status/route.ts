@@ -15,8 +15,7 @@ export async function GET() {
     }
 
     return NextResponse.json({
-      canBootstrap: (count ?? 0) === 0,
-      adminCount: count ?? 0,
+      canBootstrap: count === 0,
     });
   } catch (err) {
     return NextResponse.json(

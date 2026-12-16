@@ -80,7 +80,7 @@ export default function AdminFinanceSection({
 
   useEffect(() => {
     loadFinanceData();
-  }, []);
+  }, [bookings]);
 
   const handleOpenReceipt = async (path: string) => {
     const res = await fetch('/api/storage/signed-url', {
@@ -459,7 +459,7 @@ export default function AdminFinanceSection({
                           prev.map((f, i) => (i === idx ? { ...f, value: e.target.value } : f))
                         )
                       }
-                      placeholder="Contenido (ej. pagos@rentalo.com)"
+                      placeholder="Contenido (ej. pagos@ruedalo.com)"
                       className="sm:col-span-6 rounded-lg border border-[#CBD5E1] px-3 py-2 text-xs text-[#0F1E36]"
                     />
                     {newMethodFields.length > 1 && (

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { createBrowserSupabaseClient } from '@ruedalo/db';
+import { calculateAgeFromIsoDate, getLocalTodayIso } from '@ruedalo/types';
 import { uploadPrivateKycDocument } from '@/lib/storage-client';
 import {
   CheckCircle2,
@@ -77,7 +78,7 @@ export default function IdentityVerificationSection({
   onSubmitMedicalSelfie,
 }: IdentityVerificationSectionProps) {
   const progress = computeIdentityProgress(identity);
-  const todayISO = new Date().toISOString().slice(0, 10);
+  const todayISO = getLocalTodayIso();
   const [submittingStep, setSubmittingStep] = useState<'document' | 'license' | 'selfie' | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
@@ -108,7 +109,7 @@ export default function IdentityVerificationSection({
 
   // 1. Phone OTP state
   const [phoneInput, setPhoneInput] = useState(
-    identity.phone.phone || '+58 412 555 1234'
+    identity.phone.phone || ''
   );
   const [sentCode, setSentCode] = useState<string | null>(null);
   const [otpInput, setOtpInput] = useState('');
@@ -211,11 +212,7 @@ export default function IdentityVerificationSection({
     if (!birthDate) {
       errs.birthDate = 'Indica tu fecha de nacimiento.';
     } else {
-      const b = new Date(birthDate);
-      const today = new Date();
-      let age = today.getFullYear() - b.getFullYear();
-      const m = today.getMonth() - b.getMonth();
-      if (m < 0 || (m === 0 && today.getDate() < b.getDate())) age -= 1;
+      const age = calculateAgeFromIsoDate(birthDate);
       if (Number.isNaN(age) || age < 21) {
         errs.birthDate = 'Debes tener al menos 21 años.';
       }
@@ -229,28 +226,42 @@ export default function IdentityVerificationSection({
     try {
       const supabase = createBrowserSupabaseClient();
       const { data } = await supabase.auth.getUser();
-      if (data.user && docRawFile) {
-        await uploadPrivateKycDocument({
-          userId: data.user.id,
-          docType: 'id_front',
-          file: docRawFile,
-          expiresAt: docExpiry,
-        });
-        await supabase
-          .from('clients')
-          .update({
-            first_name: firstName.trim(),
-            last_name: lastName.trim(),
-            full_name: `${firstName.trim()} ${lastName.trim()}`,
-            birth_date: birthDate || null,
-            national_id_type: docType === 'Pasaporte' ? 'P' : 'V',
-            national_id_number: docNumber.trim(),
-            national_id_expires_at: docExpiry || null,
-          })
-          .eq('id', data.user.id);
+      if (!data.user) {
+        throw new Error('Debes iniciar sesión para enviar tu documento.');
       }
-    } catch {
-      // Mantiene flujo local si aún no hay sesión real
+      if (!docRawFile) {
+        throw new Error('Adjunta un archivo de imagen o PDF válido.');
+      }
+      await uploadPrivateKycDocument({
+        userId: data.user.id,
+        docType: 'id_front',
+        file: docRawFile,
+        expiresAt: docExpiry,
+      });
+      const { error: updErr } = await supabase
+        .from('clients')
+        .update({
+          first_name: firstName.trim(),
+          last_name: lastName.trim(),
+          full_name: `${firstName.trim()} ${lastName.trim()}`,
+          birth_date: birthDate || null,
+          national_id_type: docType === 'Pasaporte' ? 'P' : 'V',
+          national_id_number: docNumber.trim(),
+          national_id_expires_at: docExpiry || null,
+        })
+        .eq('id', data.user.id);
+      if (updErr) {
+        throw new Error(updErr.message);
+      }
+    } catch (err) {
+      setDocErrors({
+        fileName:
+          err instanceof Error
+            ? err.message
+            : 'No se pudo subir el documento. Intenta nuevamente.',
+      });
+      setSubmittingStep(null);
+      return;
     } finally {
       setSubmittingStep(null);
     }
@@ -280,24 +291,38 @@ export default function IdentityVerificationSection({
     try {
       const supabase = createBrowserSupabaseClient();
       const { data } = await supabase.auth.getUser();
-      if (data.user && licRawFile) {
-        await uploadPrivateKycDocument({
-          userId: data.user.id,
-          docType: 'license_front',
-          file: licRawFile,
-          expiresAt: licExpiry,
-        });
-        await supabase
-          .from('clients')
-          .update({
-            driver_license_number: licNumber.trim(),
-            driver_license_grade: licGrade,
-            driver_license_expires_at: licExpiry || null,
-          })
-          .eq('id', data.user.id);
+      if (!data.user) {
+        throw new Error('Debes iniciar sesión para enviar tu licencia.');
       }
-    } catch {
-      // Mantiene flujo local si aún no hay sesión real
+      if (!licRawFile) {
+        throw new Error('Adjunta una foto legible de tu licencia.');
+      }
+      await uploadPrivateKycDocument({
+        userId: data.user.id,
+        docType: 'license_front',
+        file: licRawFile,
+        expiresAt: licExpiry,
+      });
+      const { error: updErr } = await supabase
+        .from('clients')
+        .update({
+          driver_license_number: licNumber.trim(),
+          driver_license_grade: licGrade,
+          driver_license_expires_at: licExpiry || null,
+        })
+        .eq('id', data.user.id);
+      if (updErr) {
+        throw new Error(updErr.message);
+      }
+    } catch (err) {
+      setLicErrors({
+        fileName:
+          err instanceof Error
+            ? err.message
+            : 'No se pudo subir la licencia. Intenta nuevamente.',
+      });
+      setSubmittingStep(null);
+      return;
     } finally {
       setSubmittingStep(null);
     }
@@ -326,22 +351,36 @@ export default function IdentityVerificationSection({
     try {
       const supabase = createBrowserSupabaseClient();
       const { data } = await supabase.auth.getUser();
-      if (data.user && selfieRawFile) {
-        await uploadPrivateKycDocument({
-          userId: data.user.id,
-          docType: 'selfie_with_id',
-          file: selfieRawFile,
-          expiresAt: medExpiry,
-        });
-        await supabase
-          .from('clients')
-          .update({
-            medical_cert_expires_at: medExpiry || null,
-          })
-          .eq('id', data.user.id);
+      if (!data.user) {
+        throw new Error('Debes iniciar sesión para enviar tu selfie y certificado.');
       }
-    } catch {
-      // Mantiene flujo local si aún no hay sesión real
+      if (!selfieRawFile) {
+        throw new Error('Adjunta una foto nítida de tu selfie y certificado.');
+      }
+      await uploadPrivateKycDocument({
+        userId: data.user.id,
+        docType: 'selfie_with_id',
+        file: selfieRawFile,
+        expiresAt: medExpiry,
+      });
+      const { error: updErr } = await supabase
+        .from('clients')
+        .update({
+          medical_cert_expires_at: medExpiry || null,
+        })
+        .eq('id', data.user.id);
+      if (updErr) {
+        throw new Error(updErr.message);
+      }
+    } catch (err) {
+      setMedErrors({
+        selfieFileName:
+          err instanceof Error
+            ? err.message
+            : 'No se pudo subir el archivo. Intenta nuevamente.',
+      });
+      setSubmittingStep(null);
+      return;
     } finally {
       setSubmittingStep(null);
     }
@@ -422,7 +461,7 @@ export default function IdentityVerificationSection({
               </p>
             </div>
           </div>
-          <StatusIndicator status={identity.phone.status} />
+          <StatusIndicator status={phoneDone ? 'verificado' : identity.phone.status} />
         </div>
 
         <form onSubmit={handleVerifyOtp} noValidate className="mt-5 space-y-4">
