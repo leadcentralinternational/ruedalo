@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { createBrowserSupabaseClient } from '@ruedalo/db';
 import {
   DEFAULT_PLATFORM_SETTINGS,
   transitionBookingStatus,
@@ -139,9 +140,58 @@ export function useAdminStore() {
     }
   }, [setSettings]);
 
-  // Cargar datos reales desde PostgreSQL (0 usuarios/vehículos si la DB está vacía)
+  // Cargar datos reales desde PostgreSQL + refresco automático en tiempo real
   useEffect(() => {
     void refresh();
+
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+    const scheduleRefresh = () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        void refresh();
+      }, 450);
+    };
+
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') scheduleRefresh();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+
+    let cleanupChannel: (() => void) | null = null;
+    try {
+      const supabase = createBrowserSupabaseClient();
+      const tables = [
+        'clients',
+        'kyc_documents',
+        'vehicles',
+        'vehicle_documents',
+        'bookings',
+        'payments',
+        'payouts',
+        'disputes',
+      ] as const;
+
+      let channel = supabase.channel('admin-live-ops');
+      for (const table of tables) {
+        channel = channel.on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table },
+          scheduleRefresh
+        );
+      }
+      channel.subscribe();
+      cleanupChannel = () => {
+        void supabase.removeChannel(channel);
+      };
+    } catch {
+      // Silencioso si no hay env en modo test
+    }
+
+    return () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      document.removeEventListener('visibilitychange', onVisible);
+      cleanupChannel?.();
+    };
   }, [refresh]);
 
   const addBooking = useCallback(
@@ -164,25 +214,44 @@ export function useAdminStore() {
             : item
         )
       );
+      void fetch(`/api/admin/bookings/${bookingId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action, note }),
+      }).then((res) => {
+        if (res.ok) void refresh();
+      });
     },
-    [setBookings]
+    [setBookings, refresh]
   );
 
   const markPayoutSettled = useCallback(
     (bookingId: string, reference: string) => {
+      const refCode = reference.trim() || `LIQ-${Date.now().toString().slice(-5)}`;
       setBookings((prev) =>
         prev.map((item) =>
           item.id === bookingId
             ? {
-                ...item,
-                payoutStatus: 'Liquidado',
-                payoutReference: reference.trim() || `LIQ-${Date.now().toString().slice(-5)}`,
-              }
+              ...item,
+              payoutStatus: 'Liquidado',
+              payoutReference: refCode,
+            }
             : item
         )
       );
+      void fetch('/api/admin/payouts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          bookingId,
+          payoutType: 'host_settlement',
+          referenceCode: refCode,
+        }),
+      }).then((res) => {
+        if (res.ok) void refresh();
+      });
     },
-    [setBookings]
+    [setBookings, refresh]
   );
 
   const updateDepositStatus = useCallback(
@@ -192,8 +261,15 @@ export function useAdminStore() {
           item.id === bookingId ? { ...item, depositStatus } : item
         )
       );
+      void fetch(`/api/admin/bookings/${bookingId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ depositStatus }),
+      }).then((res) => {
+        if (res.ok) void refresh();
+      });
     },
-    [setBookings]
+    [setBookings, refresh]
   );
 
   const addVehicle = useCallback(
@@ -260,16 +336,16 @@ export function useAdminStore() {
       const nextChecklist = counterOfferOnly
         ? targetItem.checklist
         : targetItem.checklist.map((doc) => {
-            if (!documentId || doc.id === documentId) {
-              return {
-                ...doc,
-                docStatus: nextDocStatus,
-                value: nextDocStatus,
-                reviewerNote: reviewerNote.trim() || doc.reviewerNote,
-              };
-            }
-            return doc;
-          });
+          if (!documentId || doc.id === documentId) {
+            return {
+              ...doc,
+              docStatus: nextDocStatus,
+              value: nextDocStatus,
+              reviewerNote: reviewerNote.trim() || doc.reviewerNote,
+            };
+          }
+          return doc;
+        });
 
       if (counterOfferOnly) {
         computedGlobalDecision = 'en_revision';
@@ -332,16 +408,16 @@ export function useAdminStore() {
           prev.map((v) =>
             v.id === itemId
               ? {
-                  ...v,
-                  ...(typeof dailyRateUsd === 'number' && dailyRateUsd > 0
-                    ? { dailyRate: dailyRateUsd }
-                    : {}),
-                  documentStatus: computedGlobalDecision,
-                  operationalStatus:
-                    computedGlobalDecision === 'verificado' && !dailyRateUsd
-                      ? 'Activo'
-                      : 'En revisión',
-                }
+                ...v,
+                ...(typeof dailyRateUsd === 'number' && dailyRateUsd > 0
+                  ? { dailyRate: dailyRateUsd }
+                  : {}),
+                documentStatus: computedGlobalDecision,
+                operationalStatus:
+                  computedGlobalDecision === 'verificado' && !dailyRateUsd
+                    ? 'Activo'
+                    : 'En revisión',
+              }
               : v
           )
         );
@@ -358,9 +434,9 @@ export function useAdminStore() {
         prev.map((u) =>
           u.id === userId
             ? {
-                ...u,
-                accountStatus: nextSuspended ? 'Suspendida' : 'Activa',
-              }
+              ...u,
+              accountStatus: nextSuspended ? 'Suspendida' : 'Activa',
+            }
             : u
         )
       );

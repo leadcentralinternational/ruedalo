@@ -20,6 +20,7 @@ import {
 import Navbar from '@/components/Navbar';
 import Footer from '@/components/Footer';
 import IdentityVerificationSection from '@/components/IdentityVerificationSection';
+import { useNotifications } from '@/components/NotificationsProvider';
 import { useAuthStore } from '@/lib/use-auth-store';
 import {
   computeIdentityProgress,
@@ -67,6 +68,7 @@ export default function ProfilePageClient() {
   const searchParams = useSearchParams();
   const {
     user,
+    authLoading,
     identity,
     updateProfile,
     signOut,
@@ -75,6 +77,7 @@ export default function ProfilePageClient() {
     submitMedicalSelfie,
     verifyPhone,
   } = useAuthStore();
+  const { lastEventTick } = useNotifications();
 
   const [activeTab, setActiveTab] = useState<ProfileTab>('identidad');
 
@@ -174,10 +177,41 @@ export default function ProfilePageClient() {
     };
 
     void loadDbProfileData();
+
+    const triggerRefresh = () => {
+      if (active) void loadDbProfileData();
+    };
+
+    const channel = supabase
+      .channel(`profile-live-${user.id}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'clients', filter: `id=eq.${user.id}` },
+        triggerRefresh
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'kyc_documents', filter: `user_id=eq.${user.id}` },
+        triggerRefresh
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'vehicles', filter: `host_id=eq.${user.id}` },
+        triggerRefresh
+      )
+      .subscribe();
+
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') triggerRefresh();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+
     return () => {
       active = false;
+      document.removeEventListener('visibilitychange', onVisible);
+      void supabase.removeChannel(channel);
     };
-  }, [user?.id, reloadTick]);
+  }, [user?.id, reloadTick, lastEventTick]);
 
   const dbDocStatuses = dbKycDocs.reduce<Record<string, string>>((acc, doc) => {
     acc[doc.doc_type] = doc.status;
@@ -209,6 +243,28 @@ export default function ProfilePageClient() {
   }, [tabQuery, docQuery, dbKycDocs.length]);
 
   const identityProgress = computeIdentityProgress(identity);
+
+  if (authLoading) {
+    return (
+      <div className="min-h-screen flex flex-col bg-white text-[#0F1E36]">
+        <Navbar />
+        <main className="flex-1 py-12">
+          <div className="max-w-[1200px] mx-auto px-4 sm:px-6 space-y-6 animate-pulse">
+            <div className="flex items-center gap-4">
+              <div className="w-14 h-14 rounded-2xl bg-[#F1F5F9]" />
+              <div className="space-y-2">
+                <div className="h-6 w-48 rounded bg-[#F1F5F9]" />
+                <div className="h-4 w-64 rounded bg-[#F1F5F9]" />
+              </div>
+            </div>
+            <div className="h-24 rounded-2xl bg-[#F8FAFC] border border-[#E2E8F0]" />
+            <div className="h-64 rounded-2xl bg-[#F8FAFC] border border-[#E2E8F0]" />
+          </div>
+        </main>
+        <Footer />
+      </div>
+    );
+  }
 
   if (!user) {
     return (
@@ -343,11 +399,11 @@ export default function ProfilePageClient() {
     dbKycStatus === 'approved'
       ? identityProgress.total
       : [
-          identity.phone.status !== 'pendiente',
-          dbDocStatuses['id_front'] === 'approved' || dbDocStatuses['id_front'] === 'pending_review',
-          dbDocStatuses['license_front'] === 'approved' || dbDocStatuses['license_front'] === 'pending_review',
-          dbDocStatuses['selfie_with_id'] === 'approved' || dbDocStatuses['selfie_with_id'] === 'pending_review',
-        ].filter(Boolean).length;
+        identity.phone.status !== 'pendiente',
+        dbDocStatuses['id_front'] === 'approved' || dbDocStatuses['id_front'] === 'pending_review',
+        dbDocStatuses['license_front'] === 'approved' || dbDocStatuses['license_front'] === 'pending_review',
+        dbDocStatuses['selfie_with_id'] === 'approved' || dbDocStatuses['selfie_with_id'] === 'pending_review',
+      ].filter(Boolean).length;
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();

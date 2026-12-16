@@ -7,6 +7,7 @@ import { useSearchParams } from 'next/navigation';
 import { CheckCircle2, ShieldCheck, ArrowRight, Check, Upload, Lock, ChevronLeft, ChevronRight, X } from 'lucide-react';
 import Navbar from '@/components/Navbar';
 import Footer from '@/components/Footer';
+import { useNotifications } from '@/components/NotificationsProvider';
 import { createBrowserSupabaseClient } from '@ruedalo/db';
 import { uploadPrivateKyvDocument, uploadVehiclePhotoToR2 } from '@/lib/storage-client';
 import { useAuthStore } from '@/lib/use-auth-store';
@@ -32,7 +33,8 @@ const VALID_HOST_CATEGORIES: HostCategory[] = [
 
 export default function PublishCarPageClient() {
   const searchParams = useSearchParams();
-  const { user } = useAuthStore();
+  const { user, authLoading } = useAuthStore();
+  const { lastEventTick } = useNotifications();
 
   const rawCategory = searchParams.get('categoria') as HostCategory | null;
   const initialCategory: HostCategory =
@@ -104,7 +106,7 @@ export default function PublishCarPageClient() {
     return () => {
       active = false;
     };
-  }, [user?.id]);
+  }, [user?.id, lastEventTick]);
 
   const parsedRate = Number(form.dailyRate) || 0;
   const hostNetDaily = Math.round(parsedRate * 0.8);
@@ -293,6 +295,22 @@ export default function PublishCarPageClient() {
     setErrors({});
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
+
+  if (authLoading || (user && kycStatus === null)) {
+    return (
+      <div className="min-h-screen flex flex-col bg-white text-[#0F1E36]">
+        <Navbar />
+        <main className="flex-1 py-12">
+          <div className="max-w-[1100px] mx-auto px-4 sm:px-6 space-y-6 animate-pulse">
+            <div className="h-9 w-72 rounded bg-[#F1F5F9]" />
+            <div className="h-4 w-96 max-w-full rounded bg-[#F1F5F9]" />
+            <div className="h-96 rounded-2xl bg-[#F8FAFC] border border-[#E2E8F0]" />
+          </div>
+        </main>
+        <Footer />
+      </div>
+    );
+  }
 
   if (!user) {
     return (

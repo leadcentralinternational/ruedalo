@@ -80,7 +80,7 @@ export default function AdminFinanceSection({
 
   useEffect(() => {
     loadFinanceData();
-  }, []);
+  }, [bookings]);
 
   const handleOpenReceipt = async (path: string) => {
     const res = await fetch('/api/storage/signed-url', {

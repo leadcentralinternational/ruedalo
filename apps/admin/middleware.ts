@@ -6,6 +6,7 @@ const PUBLIC_PATHS = [
   '/auth/callback',
   '/api/health',
   '/api/auth/bootstrap-status',
+  '/api/cron/daily-maintenance',
   '/assets',
   '/images',
 ];

@@ -14,7 +14,7 @@ import { getDefaultTripDates, type Vehicle } from '@/lib/rental-logic';
 
 export default function TripsPageClient() {
   const defaultDates = useMemo(() => getDefaultTripDates(), []);
-  const { user } = useAuthStore();
+  const { user, authLoading } = useAuthStore();
   const {
     favoriteVehicles,
     toggleFavorite,
@@ -80,7 +80,13 @@ export default function TripsPageClient() {
           <div className="mt-8">
             {activeTab === 'reservas' ? (
               <div className="space-y-6">
-                {user?.id ? (
+                {authLoading ? (
+                  <div className="rounded-2xl border border-[#E2E8F0] bg-[#F8FAFC] p-8 space-y-4 animate-pulse">
+                    <div className="h-6 w-56 rounded bg-[#E2E8F0]" />
+                    <div className="h-4 w-80 max-w-full rounded bg-[#E2E8F0]" />
+                    <div className="h-40 rounded-xl bg-white border border-[#E2E8F0]" />
+                  </div>
+                ) : user?.id ? (
                   <TripExecutionPanel userId={user.id} />
                 ) : (
                   <div className="rounded-2xl border border-[#E2E8F0] bg-[#F8FAFC] px-6 py-16 text-center">

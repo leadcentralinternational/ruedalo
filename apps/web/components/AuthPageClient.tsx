@@ -15,7 +15,6 @@ import {
   Chrome,
   Smartphone,
   ArrowRight,
-  ArrowLeft,
 } from 'lucide-react';
 import Navbar from '@/components/Navbar';
 import Footer from '@/components/Footer';
@@ -23,7 +22,6 @@ import { useAuthStore } from '@/lib/use-auth-store';
 import {
   validateLoginForm,
   validateRegisterForm,
-  type AuthProvider,
   type UserRole,
 } from '@/lib/auth-verification';
 
@@ -35,13 +33,14 @@ export default function AuthPageClient({ mode }: AuthPageClientProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const urlError = searchParams.get('error');
-  const { user, signIn, signInWithEmail, signUpWithEmail, signInWithGoogle } =
+  const nextRaw = searchParams.get('next');
+  const safeNext =
+    nextRaw && nextRaw.startsWith('/') && !nextRaw.startsWith('//') && !nextRaw.includes('\\')
+      ? nextRaw
+      : '/perfil';
+  const { user, signInWithEmail, signUpWithEmail, signInWithGoogle } =
     useAuthStore();
 
-  const [socialStep, setSocialStep] = useState<'google' | 'apple' | null>(null);
-  const [socialName, setSocialName] = useState('');
-  const [socialEmail, setSocialEmail] = useState('');
-  const [socialError, setSocialError] = useState<string | null>(null);
   const [authStatusMessage, setAuthStatusMessage] = useState<string | null>(null);
   const [authErrorMessage, setAuthErrorMessage] = useState<string | null>(
     urlError === 'admin_not_allowed'
@@ -55,6 +54,12 @@ export default function AuthPageClient({ mode }: AuthPageClientProps) {
   useEffect(() => {
     captureFirstTouchUtm();
   }, []);
+
+  useEffect(() => {
+    if (user && !urlError) {
+      router.replace(safeNext);
+    }
+  }, [user, urlError, safeNext, router]);
 
   // Email login state
   const [loginEmail, setLoginEmail] = useState('');
@@ -73,12 +78,11 @@ export default function AuthPageClient({ mode }: AuthPageClientProps) {
   const openSocialProvider = async (provider: 'google' | 'apple') => {
     setAuthErrorMessage(null);
     setAuthStatusMessage(null);
-    setSocialError(null);
 
     if (provider === 'google') {
       setIsSubmitting(true);
       try {
-        await signInWithGoogle('/perfil');
+        await signInWithGoogle(safeNext);
       } catch (err) {
         const msg =
           err instanceof Error ? err.message : 'No se pudo iniciar con Google.';
@@ -98,25 +102,6 @@ export default function AuthPageClient({ mode }: AuthPageClientProps) {
       );
       return;
     }
-  };
-
-  const handleSocialSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!socialStep) return;
-
-    const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    if (socialName.trim().length < 2 || !emailPattern.test(socialEmail.trim())) {
-      setSocialError('Verifica tu nombre y correo antes de continuar.');
-      return;
-    }
-
-    signIn({
-      fullName: socialName.trim(),
-      email: socialEmail.trim(),
-      provider: socialStep as AuthProvider,
-      role: regRole,
-    });
-    router.push('/perfil');
   };
 
   const handleLoginSubmit = async (e: React.FormEvent) => {
@@ -320,95 +305,8 @@ export default function AuthPageClient({ mode }: AuthPageClientProps) {
                   </div>
                 )}
 
-                {socialStep ? (
-                  <form
-                    onSubmit={handleSocialSubmit}
-                    noValidate
-                    className="mt-6 space-y-5"
-                  >
-                    <div className="flex items-center justify-between gap-3">
-                      <button
-                        type="button"
-                        onClick={() => setSocialStep(null)}
-                        className="text-xs font-medium text-[#64748B] hover:text-[#0F1E36] inline-flex items-center gap-1.5"
-                      >
-                        <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Volver a opciones de acceso</span>
-                      </button>
-                      <span className="text-xs font-semibold text-[#2B4C7E]">
-                        {socialStep === 'google'
-                          ? 'Cuenta de Google'
-                          : 'Apple ID'}
-                      </span>
-                    </div>
-
-                    <div className="rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] p-4">
-                      <h2 className="font-display text-base font-bold text-[#0F1E36]">
-                        {socialStep === 'google'
-                          ? 'Confirma tu cuenta de Google'
-                          : 'Confirma tu acceso con Apple'}
-                      </h2>
-                      <p className="mt-1 text-xs text-[#64748B]">
-                        Verifica los datos con los que se creará o abrirá tu
-                        perfil de RUEDALO.
-                      </p>
-                    </div>
-
-                    <div className="space-y-4">
-                      <div>
-                        <label
-                          htmlFor="social-name"
-                          className="block text-xs font-medium text-[#0F1E36]"
-                        >
-                          Nombre completo
-                        </label>
-                        <input
-                          id="social-name"
-                          type="text"
-                          value={socialName}
-                          onChange={(e) => setSocialName(e.target.value)}
-                          className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#2B4C7E]"
-                        />
-                      </div>
-                      <div>
-                        <label
-                          htmlFor="social-email"
-                          className="block text-xs font-medium text-[#0F1E36]"
-                        >
-                          Correo de {socialStep === 'google' ? 'Google' : 'Apple'}
-                        </label>
-                        <input
-                          id="social-email"
-                          type="email"
-                          value={socialEmail}
-                          onChange={(e) => setSocialEmail(e.target.value)}
-                          className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#2B4C7E]"
-                        />
-                      </div>
-                    </div>
-
-                    {socialError && (
-                      <p role="alert" className="text-xs text-red-700">
-                        {socialError}
-                      </p>
-                    )}
-
-                    <button
-                      type="submit"
-                      className="w-full min-h-[48px] px-5 py-3 rounded-xl bg-[#00B4D8] hover:bg-[#00A2C4] text-[#0F1E36] font-semibold text-sm inline-flex items-center justify-center gap-2 transition-colors"
-                    >
-                      <span>
-                        {socialStep === 'google'
-                          ? 'Confirmar y entrar con Google'
-                          : 'Confirmar y entrar con Apple'}
-                      </span>
-                      <ArrowRight className="w-4 h-4" aria-hidden="true" />
-                    </button>
-                  </form>
-                ) : (
-                  <>
-                    {/* Google & Apple SSO Buttons */}
-                    <div className="mt-6 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {/* Google & Apple SSO Buttons */}
+                <div className="mt-6 grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <button
                         type="button"
                         disabled={isSubmitting}
@@ -727,8 +625,6 @@ export default function AuthPageClient({ mode }: AuthPageClientProps) {
                         </p>
                       </form>
                     )}
-                  </>
-                )}
               </div>
             </div>
           </div>

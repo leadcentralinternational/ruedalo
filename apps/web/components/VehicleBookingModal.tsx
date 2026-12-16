@@ -206,56 +206,41 @@ export default function VehicleBookingModal({
       });
 
       const supabase = createBrowserSupabaseClient();
-      const { data: insertedBooking, error: bkErr } = await supabase
-        .from('bookings')
-        .insert({
-          booking_code: bookingCode,
-          vehicle_id: vehicle.id,
-          guest_id: user.id,
-          host_id: vehicle.hostId,
-          trip_range: `[${startDate}T12:00:00Z,${endDate}T12:00:00Z)`,
-          status: 'payment_under_review',
-          days_count: Math.max(1, rawDays),
-          daily_rate_usd: vehicle.dailyRate,
-          subtotal_usd: pricing.baseSubtotal,
-          extras_usd: pricing.protectionTotal,
-          guest_service_fee_usd: pricing.serviceFee,
-          host_commission_usd: Math.round(pricing.baseSubtotal * 0.2),
-          security_deposit_usd: pricing.refundableDeposit,
-          total_payable_usd: pricing.totalDueNow,
-          host_net_payout_usd: Math.round(pricing.baseSubtotal * 0.8),
-        })
-        .select('id')
-        .single();
+      const { data: rpcResult, error: rpcErr } = await supabase.rpc(
+        'create_booking_with_payment',
+        {
+          p_vehicle_id: vehicle.id,
+          p_start_date: startDate,
+          p_end_date: endDate,
+          p_protection_plan: protectionPlan,
+          p_payment_method: selectedMethodName,
+          p_reference_code: paymentReference.trim(),
+          p_paid_at_date: paymentDate,
+          p_receipt_storage_path: storagePath,
+          p_booking_code: bookingCode,
+        }
+      );
 
-      if (bkErr || !insertedBooking) {
+      if (rpcErr || !rpcResult) {
         throw new Error(
-          bkErr?.message?.includes('no_overlapping_active_bookings')
+          rpcErr?.message?.includes('no_overlapping_active_bookings')
             ? 'Este vehículo ya no está disponible en esas fechas (incluye 2 días de seguridad tras la última reserva).'
-            : bkErr?.message ?? 'No se pudo registrar la reserva.'
+            : rpcErr?.message ?? 'No se pudo registrar la reserva.'
         );
       }
 
-      const { error: payErr } = await supabase.from('payments').insert({
-        booking_id: insertedBooking.id,
-        user_id: user.id,
-        method: selectedMethodName,
-        mode: 'manual_assisted',
-        amount_usd: pricing.totalDueNow,
-        reference_code: paymentReference.trim(),
-        paid_at_date: paymentDate,
-        receipt_storage_path: storagePath,
-        terms_accepted_at: new Date().toISOString(),
-        status: 'under_review',
-      });
-
-      if (payErr) {
-        throw new Error(payErr.message);
-      }
+      const bookingRes = rpcResult as {
+        booking_id: string;
+        booking_code: string;
+        days_count: number;
+        trip_total_usd: number;
+        security_deposit_usd: number;
+        total_payable_usd: number;
+      };
 
       const record: BookingRecord = {
-        id: insertedBooking.id,
-        code: bookingCode,
+        id: bookingRes.booking_id,
+        code: bookingRes.booking_code ?? bookingCode,
         vehicleId: vehicle.id,
         vehicleTitle: vehicle.title,
         vehicleImage: vehicle.imageUrl,
@@ -264,16 +249,18 @@ export default function VehicleBookingModal({
         pickupZone: vehicle.pickupZone,
         startDate,
         endDate,
-        days: rawDays,
+        days: bookingRes.days_count ?? rawDays,
         protectionPlan,
         paymentMethod,
         driverName: driverName.trim(),
         driverEmail: driverEmail.trim(),
         driverPhone: driverPhone.trim(),
         driverLicense: driverLicense.trim(),
-        tripTotal: pricing.tripTotal,
-        refundableDeposit: pricing.refundableDeposit,
-        totalDueNow: pricing.totalDueNow,
+        tripTotal: Number(bookingRes.trip_total_usd ?? pricing.tripTotal),
+        refundableDeposit: Number(
+          bookingRes.security_deposit_usd ?? pricing.refundableDeposit
+        ),
+        totalDueNow: Number(bookingRes.total_payable_usd ?? pricing.totalDueNow),
         status: 'Confirmada',
         createdAt: new Date().toISOString(),
       };

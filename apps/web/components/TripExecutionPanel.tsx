@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { Phone, MessageSquare, Send, ShieldCheck, CheckCircle2 } from 'lucide-react';
 import { createBrowserSupabaseClient } from '@ruedalo/db';
 import CameraCaptureInput from '@/components/CameraCaptureInput';
+import { useNotifications } from '@/components/NotificationsProvider';
 
 interface DbBookingRow {
   id: string;
@@ -48,6 +49,7 @@ const REQUIRED_ANGLES = [
 ] as const;
 
 export default function TripExecutionPanel({ userId }: { userId: string }) {
+  const { lastEventTick } = useNotifications();
   const [bookings, setBookings] = useState<DbBookingRow[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [counterpart, setCounterpart] = useState<CounterpartInfo | null>(null);
@@ -77,8 +79,41 @@ export default function TripExecutionPanel({ userId }: { userId: string }) {
   };
 
   useEffect(() => {
-    void loadBookings();
-  }, [userId]);
+    let active = true;
+    const supabase = createBrowserSupabaseClient();
+
+    const syncBookings = async () => {
+      if (!active) return;
+      await loadBookings();
+    };
+
+    void syncBookings();
+
+    const channel = supabase
+      .channel(`user-bookings-${userId}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'bookings', filter: `guest_id=eq.${userId}` },
+        () => void syncBookings()
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'bookings', filter: `host_id=eq.${userId}` },
+        () => void syncBookings()
+      )
+      .subscribe();
+
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void syncBookings();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+
+    return () => {
+      active = false;
+      document.removeEventListener('visibilitychange', onVisible);
+      void supabase.removeChannel(channel);
+    };
+  }, [userId, lastEventTick]);
 
   const activeBooking = bookings.find((b) => b.id === selectedId) ?? null;
   const isHost = activeBooking ? activeBooking.host_id === userId : false;
@@ -126,9 +161,21 @@ export default function TripExecutionPanel({ userId }: { userId: string }) {
       .on(
         'postgres_changes',
         {
-          event: 'INSERT',
+          event: '*',
           schema: 'public',
           table: 'messages',
+          filter: `booking_id=eq.${activeBooking.id}`,
+        },
+        () => {
+          void loadDetails();
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'booking_inspections',
           filter: `booking_id=eq.${activeBooking.id}`,
         },
         () => {

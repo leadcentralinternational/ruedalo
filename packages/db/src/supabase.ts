@@ -15,9 +15,17 @@ function getPublicEnv() {
   return { url, publishableKey };
 }
 
-/** Cliente Supabase para navegador (apps/web y apps/admin). */
+let browserSupabaseSingleton: SupabaseClient | null = null;
+
+/** Cliente Supabase singleton para navegador (apps/web y apps/admin). */
 export function createBrowserSupabaseClient() {
   const { url, publishableKey } = getPublicEnv();
+  if (typeof window !== 'undefined') {
+    if (!browserSupabaseSingleton) {
+      browserSupabaseSingleton = createBrowserClient(url, publishableKey);
+    }
+    return browserSupabaseSingleton;
+  }
   return createBrowserClient(url, publishableKey);
 }
 

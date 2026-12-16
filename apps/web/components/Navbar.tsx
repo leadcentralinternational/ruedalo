@@ -12,7 +12,7 @@ import { useAuthStore } from '@/lib/use-auth-store';
 export default function Navbar() {
   const pathname = usePathname();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const { user } = useAuthStore();
+  const { user, authLoading } = useAuthStore();
 
   const navItems = [
     { href: '/explorar', label: 'Explorar' },
@@ -73,7 +73,12 @@ export default function Navbar() {
 
         {/* Zone 3: Notification bell + User/Login pill + Primary CTA */}
         <div className="flex items-center gap-2.5 shrink-0">
-          {user ? (
+          {authLoading ? (
+            <div
+              aria-hidden="true"
+              className="hidden sm:inline-block w-28 h-9 rounded-full bg-[#F1F5F9] animate-pulse"
+            />
+          ) : user ? (
             <>
               <NotificationBell userId={user.id} />
               <Link
