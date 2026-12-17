@@ -8,6 +8,7 @@ import {
   formatHybridFuel,
   isVehicleAvailableWithBuffer,
   normalizeFuelType,
+  resolveVehiclePhotoUrl,
   validateBookingForm,
   validateHostListingForm,
 } from './rental-logic';
@@ -162,4 +163,23 @@ test('fuel helpers support Gasoil, Gas, and dual-fuel Hybrid combinations', () =
     normalizeFuelType('Híbrido (Gasolina / Eléctrico)'),
     'Híbrido (Gasolina / Eléctrico)'
   );
+});
+
+test('resolveVehiclePhotoUrl resolves R2 keys to /api/storage/r2-image and ignores placeholder domains', () => {
+  assert.equal(
+    resolveVehiclePhotoUrl('vehicles/u1/v1/foto.jpg', 'vehicles/u1/v1/foto.jpg'),
+    '/api/storage/r2-image/vehicles/u1/v1/foto.jpg'
+  );
+  assert.equal(
+    resolveVehiclePhotoUrl(
+      'https://cdn.ruedalo.example.com/vehicles/u1/v1/foto.jpg',
+      'vehicles/u1/v1/foto.jpg'
+    ),
+    '/api/storage/r2-image/vehicles/u1/v1/foto.jpg'
+  );
+  assert.equal(
+    resolveVehiclePhotoUrl('https://media.ruedalo.com/vehicles/u1/foto.jpg', 'vehicles/u1/foto.jpg'),
+    'https://media.ruedalo.com/vehicles/u1/foto.jpg'
+  );
+  assert.equal(resolveVehiclePhotoUrl(null, null), null);
 });

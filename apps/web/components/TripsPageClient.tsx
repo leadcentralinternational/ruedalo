@@ -131,14 +131,21 @@ export default function TripsPageClient() {
                     className="rounded-2xl border border-[#E2E8F0] overflow-hidden bg-white flex flex-col"
                   >
                     <div className="relative aspect-[4/3] bg-[#F8FAFC]">
-                      <Image
-                        src={vehicle.imageUrl}
-                        alt={vehicle.title}
-                        fill
-                        sizes="(max-width: 768px) 100vw, 380px"
-                        referrerPolicy="no-referrer"
-                        className="object-cover"
-                      />
+                      {vehicle.imageUrl ? (
+                        <Image
+                          src={vehicle.imageUrl}
+                          alt={vehicle.title}
+                          fill
+                          unoptimized
+                          sizes="(max-width: 768px) 100vw, 380px"
+                          referrerPolicy="no-referrer"
+                          className="object-cover"
+                        />
+                      ) : (
+                        <div className="w-full h-full flex items-center justify-center text-xs text-[#94A3B8]">
+                          Sin foto cargada
+                        </div>
+                      )}
                     </div>
                     <div className="p-5 flex-1 flex flex-col justify-between gap-4">
                       <div>

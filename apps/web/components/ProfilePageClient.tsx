@@ -2,9 +2,11 @@
 
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
+import Image from 'next/image';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { createBrowserSupabaseClient } from '@ruedalo/db';
 import { calculateAgeFromIsoDate, getDocTypeLabel } from '@ruedalo/types';
+import { resolveVehiclePhotoUrl } from '@/lib/rental-logic';
 import { uploadPrivateKyvDocument } from '@/lib/storage-client';
 import {
   LogOut,
@@ -16,12 +18,16 @@ import {
   Clock,
   FileText,
   Upload,
+  Pencil,
 } from 'lucide-react';
 import Navbar from '@/components/Navbar';
 import Footer from '@/components/Footer';
 import IdentityVerificationSection, {
   type DbClientKycSnapshot,
 } from '@/components/IdentityVerificationSection';
+import VehicleEditModal, {
+  type EditableVehicleRecord,
+} from '@/components/VehicleEditModal';
 import { useNotifications } from '@/components/NotificationsProvider';
 import { useAuthStore } from '@/lib/use-auth-store';
 import {
@@ -43,17 +49,7 @@ interface DbKycDoc {
   created_at: string;
 }
 
-interface DbMyVehicle {
-  id: string;
-  make: string;
-  model: string;
-  year: number;
-  plate: string;
-  city: string;
-  daily_rate_usd: number;
-  status: string;
-  kyv_rejection_reason: string | null;
-}
+type DbMyVehicle = EditableVehicleRecord;
 
 interface DbVehicleDoc {
   id: string;
@@ -106,6 +102,7 @@ export default function ProfilePageClient() {
   const [kyvResendFiles, setKyvResendFiles] = useState<Record<string, File | null>>({});
   const [kyvResendBusy, setKyvResendBusy] = useState<string | null>(null);
   const [kyvToast, setKyvToast] = useState<string | null>(null);
+  const [editingVehicle, setEditingVehicle] = useState<DbMyVehicle | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
 
   useEffect(() => {
@@ -130,7 +127,9 @@ export default function ProfilePageClient() {
           .order('created_at', { ascending: false }),
         supabase
           .from('vehicles')
-          .select('id, make, model, year, plate, city, daily_rate_usd, status, kyv_rejection_reason')
+          .select(
+            'id, make, model, year, plate, city, body_type, transmission, fuel_type, seats, daily_rate_usd, airport_delivery_available, description, status, kyv_rejection_reason, vehicle_photos(id, object_key, public_url, is_cover, sort_order)'
+          )
           .eq('host_id', user.id)
           .order('created_at', { ascending: false }),
       ]);
@@ -661,28 +660,68 @@ export default function ProfilePageClient() {
                   </Link>
                 </div>
 
+                {kyvToast && (
+                  <div className="rounded-xl border border-[#00B4D8]/40 bg-[#F0FDFA] p-3.5 text-xs font-semibold text-[#0086A8]">
+                    {kyvToast}
+                  </div>
+                )}
+
                 {myVehicles.length === 0 ? (
                   <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-8 text-center text-sm text-[#64748B]">
                     Aún no has publicado ningún vehículo.
                   </div>
                 ) : (
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    {myVehicles.map((veh) => (
+                    {myVehicles.map((veh) => {
+                      const sortedPhotos = [...(veh.vehicle_photos ?? [])].sort((a, b) =>
+                        a.is_cover === b.is_cover
+                          ? a.sort_order - b.sort_order
+                          : a.is_cover
+                            ? -1
+                            : 1
+                      );
+                      const coverUrl = sortedPhotos[0]
+                        ? resolveVehiclePhotoUrl(
+                            sortedPhotos[0].public_url,
+                            sortedPhotos[0].object_key
+                          )
+                        : null;
+                      return (
                       <div
                         key={veh.id}
                         className="rounded-xl border border-[#E2E8F0] bg-white p-4 space-y-3"
                       >
-                        <div className="flex items-start justify-between gap-4">
-                          <div>
-                            <p className="text-sm font-bold text-[#0F1E36]">
-                              {veh.make} {veh.model} ({veh.year})
-                            </p>
-                            <p className="text-xs text-[#64748B] mt-0.5">
-                              Placa: {veh.plate} · {veh.city} ·{' '}
-                              {veh.daily_rate_usd > 0
-                                ? `$${veh.daily_rate_usd}/día`
-                                : 'Tarifa por asignar'}
-                            </p>
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="flex items-start gap-3 min-w-0">
+                            <div className="relative w-16 h-12 rounded-lg overflow-hidden bg-[#F1F5F9] border border-[#E2E8F0] shrink-0">
+                              {coverUrl ? (
+                                <Image
+                                  src={coverUrl}
+                                  alt={`${veh.make} ${veh.model}`}
+                                  fill
+                                  unoptimized
+                                  sizes="64px"
+                                  className="object-cover"
+                                />
+                              ) : (
+                                <div className="w-full h-full flex items-center justify-center text-[#94A3B8]">
+                                  <Car className="w-4 h-4" aria-hidden="true" />
+                                </div>
+                              )}
+                            </div>
+                            <div className="min-w-0">
+                              <p className="text-sm font-bold text-[#0F1E36] truncate">
+                                {veh.make} {veh.model} ({veh.year})
+                              </p>
+                              <p className="text-xs text-[#64748B] mt-0.5">
+                                Placa: {veh.plate} · {veh.city} ·{' '}
+                                {veh.daily_rate_usd > 0
+                                  ? `$${veh.daily_rate_usd}/día`
+                                  : 'Tarifa por asignar'}
+                                {' · '}
+                                {sortedPhotos.length} foto(s)
+                              </p>
+                            </div>
                           </div>
                           <span
                             className={`text-xs font-semibold px-2.5 py-1 rounded-full shrink-0 ${veh.status === 'approved'
@@ -757,8 +796,16 @@ export default function ProfilePageClient() {
                           </div>
                         )}
 
-                        {veh.status === 'approved' && (
-                          <div className="flex justify-end">
+                        <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => setEditingVehicle(veh)}
+                            className="min-h-[34px] px-3.5 py-1.5 rounded-lg border border-[#CBD5E1] bg-white hover:bg-[#F8FAFC] text-[#0F1E36] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
+                          >
+                            <Pencil className="w-3.5 h-3.5 text-[#2B4C7E]" aria-hidden="true" />
+                            <span>Editar vehículo y fotos</span>
+                          </button>
+                          {veh.status === 'approved' && (
                             <button
                               type="button"
                               disabled={vehicleActionBusyId === veh.id}
@@ -767,11 +814,8 @@ export default function ProfilePageClient() {
                             >
                               {vehicleActionBusyId === veh.id ? 'Pausando...' : 'Pausar publicación'}
                             </button>
-                          </div>
-                        )}
-
-                        {veh.status === 'paused' && (
-                          <div className="flex justify-end">
+                          )}
+                          {veh.status === 'paused' && (
                             <button
                               type="button"
                               disabled={vehicleActionBusyId === veh.id}
@@ -780,10 +824,11 @@ export default function ProfilePageClient() {
                             >
                               {vehicleActionBusyId === veh.id ? 'Reactivando...' : 'Reactivar publicación'}
                             </button>
-                          </div>
-                        )}
+                          )}
+                        </div>
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -837,28 +882,38 @@ export default function ProfilePageClient() {
                                 Placa: {veh.plate} · {veh.city} · Tarifa actual: ${veh.daily_rate_usd}/24h
                               </p>
                             </div>
-                            <span
-                              className={`text-xs font-semibold px-3 py-1 rounded-full self-start sm:self-auto ${veh.status === 'approved'
-                                ? 'bg-[#F0FDFA] text-[#0086A8]'
-                                : veh.status === 'price_pending_host'
-                                  ? 'bg-[#E6F9FD] text-[#0F1E36]'
-                                  : veh.status === 'paused'
-                                    ? 'bg-[#FEF3C7] text-[#92400E]'
-                                    : veh.status === 'rejected'
-                                      ? 'bg-red-50 text-red-700'
-                                      : 'bg-[#F1F5F9] text-[#2B4C7E]'
-                                }`}
-                            >
-                              {veh.status === 'approved'
-                                ? 'Publicado'
-                                : veh.status === 'price_pending_host'
-                                  ? 'Contraoferta recibida'
-                                  : veh.status === 'paused'
-                                    ? 'Pausado'
-                                    : veh.status === 'rejected'
-                                      ? 'Requiere corrección'
-                                      : 'En revisión (máx. 24h)'}
-                            </span>
+                            <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+                              <button
+                                type="button"
+                                onClick={() => setEditingVehicle(veh)}
+                                className="min-h-[32px] px-3 py-1 rounded-lg border border-[#CBD5E1] bg-white hover:bg-[#F8FAFC] text-[#0F1E36] text-xs font-semibold inline-flex items-center gap-1.5"
+                              >
+                                <Pencil className="w-3.5 h-3.5 text-[#2B4C7E]" aria-hidden="true" />
+                                <span>Editar y fotos ({veh.vehicle_photos?.length ?? 0})</span>
+                              </button>
+                              <span
+                                className={`text-xs font-semibold px-3 py-1 rounded-full ${veh.status === 'approved'
+                                  ? 'bg-[#F0FDFA] text-[#0086A8]'
+                                  : veh.status === 'price_pending_host'
+                                    ? 'bg-[#E6F9FD] text-[#0F1E36]'
+                                    : veh.status === 'paused'
+                                      ? 'bg-[#FEF3C7] text-[#92400E]'
+                                      : veh.status === 'rejected'
+                                        ? 'bg-red-50 text-red-700'
+                                        : 'bg-[#F1F5F9] text-[#2B4C7E]'
+                                  }`}
+                              >
+                                {veh.status === 'approved'
+                                  ? 'Publicado'
+                                  : veh.status === 'price_pending_host'
+                                    ? 'Contraoferta recibida'
+                                    : veh.status === 'paused'
+                                      ? 'Pausado'
+                                      : veh.status === 'rejected'
+                                        ? 'Requiere corrección'
+                                        : 'En revisión (máx. 24h)'}
+                              </span>
+                            </div>
                           </div>
 
                           {veh.status === 'price_pending_host' && (
@@ -1210,6 +1265,19 @@ export default function ProfilePageClient() {
           </div>
         </div>
       </main>
+
+      {editingVehicle && (
+        <VehicleEditModal
+          vehicle={editingVehicle}
+          hostId={user.id}
+          onClose={() => setEditingVehicle(null)}
+          onSaved={(msg) => {
+            setEditingVehicle(null);
+            setKyvToast(msg);
+            setReloadTick((t) => t + 1);
+          }}
+        />
+      )}
 
       <Footer />
     </div>

@@ -59,6 +59,35 @@ export function normalizeFuelType(raw: string | null | undefined): FuelType {
   return 'Gasolina';
 }
 
+/**
+ * Resuelve la URL renderizable de una foto de vehículo almacenada en R2.
+ * Nunca devuelve imágenes hardcodeadas de stock: si no existe un objeto real devuelve null.
+ */
+export function resolveVehiclePhotoUrl(
+  publicUrl?: string | null,
+  objectKey?: string | null
+): string | null {
+  const rawUrl = (publicUrl ?? '').trim();
+  const rawKey = (objectKey ?? '').trim().replace(/^\/+/, '');
+
+  if (rawUrl.startsWith('/api/storage/r2-image/')) {
+    return rawUrl;
+  }
+  if (
+    (rawUrl.startsWith('https://') || rawUrl.startsWith('http://')) &&
+    !rawUrl.includes('example.com')
+  ) {
+    return rawUrl;
+  }
+  if (rawKey.startsWith('vehicles/')) {
+    return `/api/storage/r2-image/${rawKey}`;
+  }
+  if (rawUrl.startsWith('vehicles/')) {
+    return `/api/storage/r2-image/${rawUrl}`;
+  }
+  return null;
+}
+
 export type ProtectionPlanId = 'basica' | 'estandar' | 'total';
 
 export type PaymentMethod = 'Tarjeta' | 'Zelle' | 'Binance Pay' | 'Pago Móvil';

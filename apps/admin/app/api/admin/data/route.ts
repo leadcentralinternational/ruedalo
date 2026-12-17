@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getDocTypeLabel } from '@ruedalo/types';
 import { requireActiveAdmin } from '@/lib/server-admin-auth';
-import { normalizeFuelType } from '@/lib/rental-logic';
+import { normalizeFuelType, resolveVehiclePhotoUrl } from '@/lib/rental-logic';
 import type {
   AdminBooking,
   AdminBookingStatus,
@@ -129,9 +129,20 @@ export async function GET() {
     });
 
     const vehicles: AdminVehicle[] = rawVehicles.map((v) => {
-      const cover =
-        vehiclePhotos.find((ph) => ph.vehicle_id === v.id && ph.is_cover) ??
-        vehiclePhotos.find((ph) => ph.vehicle_id === v.id);
+      const vehPhotoList = vehiclePhotos
+        .filter((ph) => ph.vehicle_id === v.id)
+        .slice()
+        .sort((a, b) =>
+          a.is_cover === b.is_cover
+            ? Number(a.sort_order ?? 0) - Number(b.sort_order ?? 0)
+            : a.is_cover
+              ? -1
+              : 1
+        );
+      const resolvedPhotos = vehPhotoList
+        .map((ph) => resolveVehiclePhotoUrl(ph.public_url, ph.object_key))
+        .filter((u): u is string => Boolean(u));
+      const coverUrl = resolvedPhotos[0] ?? '';
       const host = clientMap.get(v.host_id);
       const vehBookings = rawBookings.filter(
         (b) => b.vehicle_id === v.id && ['confirmed', 'in_progress', 'completed', 'closed'].includes(b.status)
@@ -163,9 +174,8 @@ export async function GET() {
         transmission: v.transmission === 'automatic' ? 'Automático' : 'Sincrónico',
         fuel,
         mileagePolicy: `${Number(v.daily_km_limit ?? 300)} km/día incluidos`,
-        imageUrl: cover?.public_url?.startsWith('http')
-          ? cover.public_url
-          : '/images/car_velar_4x4.jpg',
+        imageUrl: coverUrl,
+        images: resolvedPhotos,
         hostName: host?.full_name ?? 'Anfitrión',
         hostTrips: vehBookings.length,
         hostResponseMinutes: 15,
@@ -313,9 +323,8 @@ export async function GET() {
         code: b.booking_code,
         vehicleId: b.vehicle_id,
         vehicleTitle: veh ? `${veh.make} ${veh.model}` : 'Vehículo',
-        vehicleImage: cover?.public_url?.startsWith('http')
-          ? cover.public_url
-          : '/images/car_velar_4x4.jpg',
+        vehicleImage:
+          resolveVehiclePhotoUrl(cover?.public_url, cover?.object_key) ?? '',
         city: veh?.city ?? 'Venezuela',
         hostName: host?.full_name ?? 'Anfitrión',
         driverName: guest?.full_name ?? 'Conductor',
