@@ -19,7 +19,9 @@ import {
 } from 'lucide-react';
 import Navbar from '@/components/Navbar';
 import Footer from '@/components/Footer';
-import IdentityVerificationSection from '@/components/IdentityVerificationSection';
+import IdentityVerificationSection, {
+  type DbClientKycSnapshot,
+} from '@/components/IdentityVerificationSection';
 import { useNotifications } from '@/components/NotificationsProvider';
 import { useAuthStore } from '@/lib/use-auth-store';
 import {
@@ -95,6 +97,7 @@ export default function ProfilePageClient() {
   const [vehicleActionBusyId, setVehicleActionBusyId] = useState<string | null>(null);
   const [counterOfferInputs, setCounterOfferInputs] = useState<Record<string, string>>({});
 
+  const [dbClient, setDbClient] = useState<DbClientKycSnapshot | null>(null);
   const [dbKycStatus, setDbKycStatus] = useState<string>('not_submitted');
   const [dbKycReason, setDbKycReason] = useState<string | null>(null);
   const [dbKycDocs, setDbKycDocs] = useState<DbKycDoc[]>([]);
@@ -115,7 +118,9 @@ export default function ProfilePageClient() {
       const [profRes, docsRes, vehRes] = await Promise.all([
         supabase
           .from('clients')
-          .select('kyc_status, kyc_rejection_reason, first_name, last_name, full_name, phone_whatsapp, birth_date, national_id_type, national_id_number')
+          .select(
+            'kyc_status, kyc_rejection_reason, first_name, last_name, full_name, phone_whatsapp, birth_date, national_id_type, national_id_number, national_id_expires_at, driver_license_number, driver_license_grade, driver_license_expires_at, medical_cert_expires_at'
+          )
           .eq('id', user.id)
           .maybeSingle(),
         supabase
@@ -133,6 +138,7 @@ export default function ProfilePageClient() {
       if (!active) return;
       if (profRes.data) {
         const p = profRes.data;
+        setDbClient(p as DbClientKycSnapshot);
         setDbKycStatus(p.kyc_status ?? 'not_submitted');
         setDbKycReason(p.kyc_rejection_reason ?? null);
         if (p.first_name) setEditFirstName((prev) => prev ?? p.first_name);
@@ -219,6 +225,12 @@ export default function ProfilePageClient() {
   }, {});
   const dbDocNotes = dbKycDocs.reduce<Record<string, string | null>>((acc, doc) => {
     acc[doc.doc_type] = doc.reviewer_note ?? null;
+    return acc;
+  }, {});
+  const dbDocFiles = dbKycDocs.reduce<Record<string, string>>((acc, doc) => {
+    const rawName = doc.storage_path.split('/').pop() ?? doc.storage_path;
+    const cleaned = rawName.replace(/^[a-z_]+-\d+-/, '');
+    acc[doc.doc_type] = cleaned || rawName;
     return acc;
   }, {});
   const pendingDbDocs = dbKycDocs.filter((d) => d.status === 'pending_review');
@@ -395,15 +407,21 @@ export default function ProfilePageClient() {
     }
   };
 
-  const effectiveIdentityCompleted =
-    dbKycStatus === 'approved'
-      ? identityProgress.total
-      : [
-        identity.phone.status !== 'pendiente',
-        dbDocStatuses['id_front'] === 'approved' || dbDocStatuses['id_front'] === 'pending_review',
-        dbDocStatuses['license_front'] === 'approved' || dbDocStatuses['license_front'] === 'pending_review',
-        dbDocStatuses['selfie_with_id'] === 'approved' || dbDocStatuses['selfie_with_id'] === 'pending_review',
-      ].filter(Boolean).length;
+  const hasVerifiedPhoneInDb = Boolean(
+    dbClient?.phone_whatsapp && dbClient.phone_whatsapp.replace(/\D/g, '').length >= 7
+  );
+  const effectiveIdentityCompleted = [
+    hasVerifiedPhoneInDb,
+    dbKycStatus === 'approved' ||
+      dbDocStatuses['id_front'] === 'approved' ||
+      dbDocStatuses['id_front'] === 'pending_review',
+    dbKycStatus === 'approved' ||
+      dbDocStatuses['license_front'] === 'approved' ||
+      dbDocStatuses['license_front'] === 'pending_review',
+    dbKycStatus === 'approved' ||
+      dbDocStatuses['selfie_with_id'] === 'approved' ||
+      dbDocStatuses['selfie_with_id'] === 'pending_review',
+  ].filter(Boolean).length;
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -610,9 +628,11 @@ export default function ProfilePageClient() {
             {activeTab === 'identidad' && (
               <IdentityVerificationSection
                 identity={identity}
+                dbClient={dbClient}
                 dbKycStatus={dbKycStatus}
                 dbDocStatuses={dbDocStatuses}
                 dbDocNotes={dbDocNotes}
+                dbDocFiles={dbDocFiles}
                 onDocumentUploaded={() => setReloadTick((t) => t + 1)}
                 onVerifyPhone={verifyPhone}
                 onSubmitDocument={submitIdentityDocument}

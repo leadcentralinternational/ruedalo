@@ -88,7 +88,7 @@ export interface AuthContextValue {
   submitMedicalSelfie: (
     payload: Omit<MedicalSelfieStep, 'status' | 'updatedAt'>
   ) => void;
-  verifyPhone: (phone: string) => void;
+  verifyPhone: (phone: string) => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -444,15 +444,33 @@ export function AuthProvider({
   );
 
   const verifyPhone = useCallback(
-    (phone: string) => {
+    async (phone: string) => {
+      const cleanPhone = phone.trim();
       setIdentity((prev) => ({
         ...prev,
         phone: {
-          phone,
+          phone: cleanPhone,
           status: 'verificado',
           verifiedAt: new Date().toISOString(),
         },
       }));
+      setUser((prev) => (prev ? { ...prev, phone: cleanPhone } : prev));
+
+      const supabase = createBrowserSupabaseClient();
+      const { data } = await supabase.auth.getUser();
+      if (!data.user) {
+        throw new Error('Debes iniciar sesión para guardar tu teléfono.');
+      }
+      const { error } = await supabase
+        .from('clients')
+        .update({
+          phone_whatsapp: cleanPhone,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', data.user.id);
+      if (error) {
+        throw new Error(error.message);
+      }
     },
     [setIdentity]
   );

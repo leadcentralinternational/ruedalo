@@ -9,7 +9,55 @@ export type VehicleCategory =
 
 export type TransmissionType = 'Automático' | 'Sincrónico';
 
-export type FuelType = 'Gasolina' | 'Eléctrico' | 'Híbrido';
+export type BaseFuelType = 'Gasolina' | 'Gasoil' | 'Gas' | 'Eléctrico';
+
+export const BASE_FUEL_OPTIONS: readonly BaseFuelType[] = [
+  'Gasolina',
+  'Gasoil',
+  'Gas',
+  'Eléctrico',
+] as const;
+
+export type FuelType =
+  | BaseFuelType
+  | 'Híbrido'
+  | `Híbrido (${BaseFuelType} / ${BaseFuelType})`;
+
+export function formatHybridFuel(
+  primary: BaseFuelType,
+  secondary: BaseFuelType
+): FuelType {
+  return `Híbrido (${primary} / ${secondary})`;
+}
+
+export function normalizeFuelType(raw: string | null | undefined): FuelType {
+  const value = (raw ?? '').trim();
+  if (!value) return 'Gasolina';
+  const lower = value.toLowerCase();
+  if (lower.startsWith('híbrido (') || lower.startsWith('hibrido (')) {
+    const inside = value.slice(value.indexOf('(') + 1, value.lastIndexOf(')'));
+    const parts = inside
+      .split('/')
+      .map((p) => p.trim())
+      .map((p) => normalizeFuelType(p))
+      .filter((p): p is BaseFuelType =>
+        (BASE_FUEL_OPTIONS as readonly string[]).includes(p)
+      );
+    if (parts.length >= 2 && parts[0] !== parts[1]) {
+      return formatHybridFuel(parts[0], parts[1]);
+    }
+    return 'Híbrido';
+  }
+  if (lower.includes('híbr') || lower.includes('hybr')) return 'Híbrido';
+  if (lower.includes('gasoil') || lower.includes('diésel') || lower.includes('diesel')) {
+    return 'Gasoil';
+  }
+  if (lower === 'gas' || lower === 'gnv' || lower === 'glp' || lower.includes('gas natural')) {
+    return 'Gas';
+  }
+  if (lower.includes('eléctr') || lower.includes('electr')) return 'Eléctrico';
+  return 'Gasolina';
+}
 
 export type ProtectionPlanId = 'basica' | 'estandar' | 'total';
 

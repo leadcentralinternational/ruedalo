@@ -5,6 +5,7 @@ import { createBrowserSupabaseClient } from '@ruedalo/db';
 import { CATEGORY_FALLBACK_IMAGE } from '@/lib/catalog';
 import {
   isVehicleAvailableWithBuffer,
+  normalizeFuelType,
   type BookingRecord,
   type Vehicle,
   type VehicleCategory,
@@ -140,14 +141,7 @@ export function useRuedaloStore() {
 
         const mapped: Vehicle[] = data.map((v: Record<string, unknown>) => {
           const body = String(v.body_type ?? 'sedan');
-          const fuelRaw = String(v.fuel_type ?? 'Gasolina');
-          const fuelLower = fuelRaw.toLowerCase();
-          const fuel: Vehicle['fuel'] =
-            fuelLower.includes('eléctr') || fuelLower.includes('electr')
-              ? 'Eléctrico'
-              : fuelLower.includes('híbr') || fuelLower.includes('hybr')
-                ? 'Híbrido'
-                : 'Gasolina';
+          const fuel = normalizeFuelType(v.fuel_type as string | null | undefined);
           const category: Exclude<VehicleCategory, 'Todos' | 'Aeropuerto'> =
             fuel === 'Eléctrico'
               ? 'Eléctricos'

@@ -12,7 +12,10 @@ import { createBrowserSupabaseClient } from '@ruedalo/db';
 import { uploadPrivateKyvDocument, uploadVehiclePhotoToR2 } from '@/lib/storage-client';
 import { useAuthStore } from '@/lib/use-auth-store';
 import {
+  BASE_FUEL_OPTIONS,
+  formatHybridFuel,
   validateHostListingForm,
+  type BaseFuelType,
   type FuelType,
   type HostListingFormInput,
   type TransmissionType,
@@ -33,7 +36,7 @@ const VALID_HOST_CATEGORIES: HostCategory[] = [
 
 export default function PublishCarPageClient() {
   const searchParams = useSearchParams();
-  const { user, authLoading } = useAuthStore();
+  const { user, authLoading, identity } = useAuthStore();
   const { lastEventTick } = useNotifications();
 
   const rawCategory = searchParams.get('categoria') as HostCategory | null;
@@ -61,6 +64,9 @@ export default function PublishCarPageClient() {
     hostPhone: '',
     description: '',
   });
+  const [fuelBase, setFuelBase] = useState<BaseFuelType | 'Híbrido'>('Gasolina');
+  const [hybridPrimary, setHybridPrimary] = useState<BaseFuelType>('Gasolina');
+  const [hybridSecondary, setHybridSecondary] = useState<BaseFuelType>('Eléctrico');
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [publishedVehicle, setPublishedVehicle] = useState<Vehicle | null>(null);
   const [photoFiles, setPhotoFiles] = useState<File[]>([]);
@@ -96,7 +102,17 @@ export default function PublishCarPageClient() {
         setKycStatus(data?.kyc_status ?? 'not_submitted');
         setKycReason(data?.kyc_rejection_reason ?? null);
         const verifiedName = data?.full_name || user.fullName || '';
-        const verifiedPhone = data?.phone_whatsapp || user.phone || '';
+        const localVerifiedPhone =
+          identity.phone.status === 'verificado' ? identity.phone.phone.trim() : '';
+        const verifiedPhone =
+          (data?.phone_whatsapp || user.phone || localVerifiedPhone || '').trim();
+        // Si el teléfono ya fue verificado localmente pero aún faltaba en public.clients, sincronizarlo automáticamente
+        if (!data?.phone_whatsapp && verifiedPhone.replace(/\D/g, '').length >= 7) {
+          void supabase
+            .from('clients')
+            .update({ phone_whatsapp: verifiedPhone, updated_at: new Date().toISOString() })
+            .eq('id', user.id);
+        }
         setForm((prev) => ({
           ...prev,
           hostName: verifiedName || prev.hostName,
@@ -115,6 +131,13 @@ export default function PublishCarPageClient() {
     e.preventDefault();
     setPublishNotice(null);
     const validationErrors = validateHostListingForm(form);
+    if (form.hostPhone.replace(/\D/g, '').length < 7) {
+      validationErrors.hostPhone =
+        'Aún no tienes un número de teléfono validado en tu perfil. Valídalo en Mi perfil → Validación de identidad para poder publicar.';
+    }
+    if (fuelBase === 'Híbrido' && hybridPrimary === hybridSecondary) {
+      validationErrors.fuel = 'Para vehículos híbridos debes seleccionar dos tipos de combustible distintos.';
+    }
     if (plate.trim().length < 5) {
       validationErrors.plate = 'Ingresa la placa real del vehículo (mín. 5 caracteres).';
     }
@@ -451,6 +474,9 @@ export default function PublishCarPageClient() {
                     setTitleDocFile(null);
                     setRcvDocFile(null);
                     setAcceptedTerms(false);
+                    setFuelBase('Gasolina');
+                    setHybridPrimary('Gasolina');
+                    setHybridSecondary('Eléctrico');
                     setForm((prev) => ({
                       brand: '',
                       model: '',
@@ -624,21 +650,120 @@ export default function PublishCarPageClient() {
                       </label>
                       <select
                         id="host-fuel"
-                        value={form.fuel}
-                        onChange={(e) =>
-                          setForm({
-                            ...form,
-                            fuel: e.target.value as FuelType,
-                          })
-                        }
+                        value={fuelBase}
+                        onChange={(e) => {
+                          const next = e.target.value as BaseFuelType | 'Híbrido';
+                          setFuelBase(next);
+                          if (next === 'Híbrido') {
+                            const sec =
+                              hybridSecondary === hybridPrimary
+                                ? (BASE_FUEL_OPTIONS.find((f) => f !== hybridPrimary) ?? 'Eléctrico')
+                                : hybridSecondary;
+                            setHybridSecondary(sec);
+                            setForm({
+                              ...form,
+                              fuel: formatHybridFuel(hybridPrimary, sec),
+                            });
+                          } else {
+                            setForm({
+                              ...form,
+                              fuel: next as FuelType,
+                            });
+                          }
+                        }}
                         className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] bg-white border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#2B4C7E]"
                       >
                         <option value="Gasolina">Gasolina</option>
-                        <option value="Híbrido">Híbrido</option>
+                        <option value="Gasoil">Gasoil</option>
+                        <option value="Gas">Gas</option>
                         <option value="Eléctrico">Eléctrico</option>
+                        <option value="Híbrido">Híbrido</option>
                       </select>
                     </div>
                   </div>
+
+                  {fuelBase === 'Híbrido' && (
+                    <div className="rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] p-4 space-y-3">
+                      <div>
+                        <p className="text-xs font-semibold text-[#0F1E36]">
+                          Selecciona los dos tipos de combustible del sistema híbrido
+                        </p>
+                        <p className="text-[11px] text-[#64748B]">
+                          Se mostrará como: <strong className="text-[#0F1E36]">{form.fuel}</strong>
+                        </p>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label
+                            htmlFor="host-hybrid-primary"
+                            className="block text-xs font-medium text-[#0F1E36]"
+                          >
+                            Combustible principal
+                          </label>
+                          <select
+                            id="host-hybrid-primary"
+                            value={hybridPrimary}
+                            onChange={(e) => {
+                              const nextPrimary = e.target.value as BaseFuelType;
+                              const nextSecondary =
+                                nextPrimary === hybridSecondary
+                                  ? (BASE_FUEL_OPTIONS.find((f) => f !== nextPrimary) ?? 'Eléctrico')
+                                  : hybridSecondary;
+                              setHybridPrimary(nextPrimary);
+                              setHybridSecondary(nextSecondary);
+                              setForm({
+                                ...form,
+                                fuel: formatHybridFuel(nextPrimary, nextSecondary),
+                              });
+                            }}
+                            className="mt-1.5 w-full min-h-[42px] px-3.5 py-2 text-sm text-[#0F1E36] bg-white border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#2B4C7E]"
+                          >
+                            {BASE_FUEL_OPTIONS.map((opt) => (
+                              <option key={opt} value={opt}>
+                                {opt}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <label
+                            htmlFor="host-hybrid-secondary"
+                            className="block text-xs font-medium text-[#0F1E36]"
+                          >
+                            Combustible secundario
+                          </label>
+                          <select
+                            id="host-hybrid-secondary"
+                            value={hybridSecondary}
+                            onChange={(e) => {
+                              const nextSecondary = e.target.value as BaseFuelType;
+                              setHybridSecondary(nextSecondary);
+                              setForm({
+                                ...form,
+                                fuel: formatHybridFuel(hybridPrimary, nextSecondary),
+                              });
+                            }}
+                            className="mt-1.5 w-full min-h-[42px] px-3.5 py-2 text-sm text-[#0F1E36] bg-white border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#2B4C7E]"
+                          >
+                            {BASE_FUEL_OPTIONS.map((opt) => (
+                              <option
+                                key={opt}
+                                value={opt}
+                                disabled={opt === hybridPrimary}
+                              >
+                                {opt}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+                      {errors.fuel && (
+                        <p role="alert" className="text-xs text-red-700">
+                          {errors.fuel}
+                        </p>
+                      )}
+                    </div>
+                  )}
                 </section>
 
                 {/* Step 02: Ubicación y tarifa */}
@@ -796,12 +921,24 @@ export default function PublishCarPageClient() {
                         type="tel"
                         readOnly
                         value={form.hostPhone}
-                        placeholder="Teléfono verificado en tu perfil"
-                        className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#64748B] bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg cursor-not-allowed focus:outline-none"
+                        placeholder="Sin número validado aún"
+                        className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] font-medium bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg cursor-not-allowed tabular-nums focus:outline-none"
                       />
-                      <p className="mt-1 text-[11px] text-[#64748B]">
-                        Solo puedes publicar vehículos a tu nombre y teléfono validado.
-                      </p>
+                      {form.hostPhone.replace(/\D/g, '').length >= 7 ? (
+                        <p className="mt-1 text-[11px] text-[#64748B]">
+                          Cargado automáticamente desde tu teléfono validado en el perfil.
+                        </p>
+                      ) : (
+                        <div className="mt-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-800 flex flex-wrap items-center justify-between gap-2">
+                          <span>Debes validar tu número de teléfono en tu perfil antes de publicar.</span>
+                          <Link
+                            href="/perfil?tab=identidad"
+                            className="font-semibold text-[#0F1E36] underline hover:text-[#2B4C7E]"
+                          >
+                            Validar teléfono →
+                          </Link>
+                        </div>
+                      )}
                       {errors.hostPhone && (
                         <p role="alert" className="mt-1 text-xs text-red-700">
                           {errors.hostPhone}
@@ -1133,7 +1270,7 @@ export default function PublishCarPageClient() {
                     </h3>
                   </div>
                   <p className="text-xs text-white/80 leading-relaxed">
-                    Nuestro equipo validará tus documentos y asignará la tarifa diaria óptima. Recibirás una notificación para aceptar y publicar.
+                    Nuestro equipo validará tus documentos y la tarifa propuesta. Recibirás una notificación al aprobarse o si enviamos una contraoferta.
                   </p>
                   <ul className="space-y-2 text-xs text-white/80">
                     <li className="flex items-center gap-2">

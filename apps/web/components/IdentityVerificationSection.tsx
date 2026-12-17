@@ -27,13 +27,30 @@ import {
   type VerificationStatus,
 } from '@/lib/auth-verification';
 
+export interface DbClientKycSnapshot {
+  first_name?: string | null;
+  last_name?: string | null;
+  full_name?: string | null;
+  birth_date?: string | null;
+  phone_whatsapp?: string | null;
+  national_id_type?: string | null;
+  national_id_number?: string | null;
+  national_id_expires_at?: string | null;
+  driver_license_number?: string | null;
+  driver_license_grade?: string | null;
+  driver_license_expires_at?: string | null;
+  medical_cert_expires_at?: string | null;
+}
+
 interface IdentityVerificationSectionProps {
   identity: IdentityVerificationState;
+  dbClient?: DbClientKycSnapshot | null;
   dbKycStatus?: string;
   dbDocStatuses?: Record<string, string>;
   dbDocNotes?: Record<string, string | null>;
+  dbDocFiles?: Record<string, string>;
   onDocumentUploaded?: () => void;
-  onVerifyPhone: (phone: string) => void;
+  onVerifyPhone: (phone: string) => Promise<void> | void;
   onSubmitDocument: (payload: Omit<IdentityDocumentStep, 'status' | 'updatedAt'>) => void;
   onSubmitLicense: (payload: Omit<DriverLicenseStep, 'status' | 'updatedAt'>) => void;
   onSubmitMedicalSelfie: (
@@ -68,9 +85,11 @@ function StatusIndicator({ status }: { status: VerificationStatus }) {
 
 export default function IdentityVerificationSection({
   identity,
+  dbClient,
   dbKycStatus,
   dbDocStatuses,
   dbDocNotes,
+  dbDocFiles,
   onDocumentUploaded,
   onVerifyPhone,
   onSubmitDocument,
@@ -79,29 +98,39 @@ export default function IdentityVerificationSection({
 }: IdentityVerificationSectionProps) {
   const progress = computeIdentityProgress(identity);
   const todayISO = getLocalTodayIso();
-  const [submittingStep, setSubmittingStep] = useState<'document' | 'license' | 'selfie' | null>(null);
+  const [submittingStep, setSubmittingStep] = useState<'phone' | 'document' | 'license' | 'selfie' | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   const resolveStepStatus = (
     docTypeKey: string,
     localStatus: VerificationStatus
   ): VerificationStatus => {
-    if (dbKycStatus === 'approved') return 'verificado';
     const dbStatus = dbDocStatuses?.[docTypeKey];
-    if (dbStatus === 'approved') return 'verificado';
     if (dbStatus === 'rejected') return 'pendiente';
+    if (dbStatus === 'approved') return 'verificado';
     if (dbStatus === 'pending_review') return 'en_revision';
+    if (dbKycStatus === 'approved') return 'verificado';
     return localStatus;
   };
 
   const docStatus = resolveStepStatus('id_front', identity.document.status);
   const licStatus = resolveStepStatus('license_front', identity.license.status);
   const selfieStatus = resolveStepStatus('selfie_with_id', identity.medicalSelfie.status);
-  const phoneDone = dbKycStatus === 'approved' || identity.phone.status !== 'pendiente';
-  const effectiveCompleted =
-    dbKycStatus === 'approved'
-      ? progress.total
-      : [phoneDone, docStatus !== 'pendiente', licStatus !== 'pendiente', selfieStatus !== 'pendiente'].filter(Boolean).length;
+
+  const verifiedDbPhone = (dbClient?.phone_whatsapp ?? '').trim();
+  const hasVerifiedPhoneInDb = verifiedDbPhone.replace(/\D/g, '').length >= 7;
+  const phoneDone = hasVerifiedPhoneInDb;
+  const isPhoneLocked = hasVerifiedPhoneInDb;
+  const isDocLocked = docStatus === 'en_revision' || docStatus === 'verificado';
+  const isLicLocked = licStatus === 'en_revision' || licStatus === 'verificado';
+  const isSelfieLocked = selfieStatus === 'en_revision' || selfieStatus === 'verificado';
+
+  const effectiveCompleted = [
+    phoneDone,
+    docStatus !== 'pendiente',
+    licStatus !== 'pendiente',
+    selfieStatus !== 'pendiente',
+  ].filter(Boolean).length;
   const effectivePercent = Math.round((effectiveCompleted / progress.total) * 100);
   const isDocRejected = dbDocStatuses?.['id_front'] === 'rejected';
   const isLicRejected = dbDocStatuses?.['license_front'] === 'rejected';
@@ -109,32 +138,45 @@ export default function IdentityVerificationSection({
 
   // 1. Phone OTP state
   const [phoneInput, setPhoneInput] = useState(
-    identity.phone.phone || ''
+    verifiedDbPhone || identity.phone.phone || ''
   );
   const [sentCode, setSentCode] = useState<string | null>(null);
   const [otpInput, setOtpInput] = useState('');
   const [phoneError, setPhoneError] = useState<string | null>(null);
 
   // 2. Document state (includes Nombres, Apellidos, Fecha de nacimiento)
-  const [firstName, setFirstName] = useState('');
-  const [lastName, setLastName] = useState('');
-  const [birthDate, setBirthDate] = useState('');
+  const [firstName, setFirstName] = useState(dbClient?.first_name ?? '');
+  const [lastName, setLastName] = useState(dbClient?.last_name ?? '');
+  const [birthDate, setBirthDate] = useState(dbClient?.birth_date ?? '');
   const [docType, setDocType] = useState<'Cédula' | 'Pasaporte'>(
-    identity.document.docType
+    dbClient?.national_id_type === 'P' ? 'Pasaporte' : identity.document.docType
   );
-  const [docNumber, setDocNumber] = useState(identity.document.docNumber);
-  const [docExpiry, setDocExpiry] = useState(identity.document.expiryDate);
-  const [docFile, setDocFile] = useState(identity.document.fileName);
+  const [docNumber, setDocNumber] = useState(
+    dbClient?.national_id_number ?? identity.document.docNumber
+  );
+  const [docExpiry, setDocExpiry] = useState(
+    dbClient?.national_id_expires_at ?? identity.document.expiryDate
+  );
+  const [docFile, setDocFile] = useState(
+    dbDocFiles?.['id_front'] ?? identity.document.fileName
+  );
   const [docRawFile, setDocRawFile] = useState<File | null>(null);
   const [docErrors, setDocErrors] = useState<Record<string, string>>({});
 
   // 3. License state
-  const [licNumber, setLicNumber] = useState(identity.license.licenseNumber);
-  const [licGrade, setLicGrade] = useState<DriverLicenseStep['grade']>(
-    identity.license.grade
+  const [licNumber, setLicNumber] = useState(
+    dbClient?.driver_license_number ?? identity.license.licenseNumber
   );
-  const [licExpiry, setLicExpiry] = useState(identity.license.expiryDate);
-  const [licFile, setLicFile] = useState(identity.license.fileName);
+  const [licGrade, setLicGrade] = useState<DriverLicenseStep['grade']>(
+    (dbClient?.driver_license_grade as DriverLicenseStep['grade'] | null) ??
+      identity.license.grade
+  );
+  const [licExpiry, setLicExpiry] = useState(
+    dbClient?.driver_license_expires_at ?? identity.license.expiryDate
+  );
+  const [licFile, setLicFile] = useState(
+    dbDocFiles?.['license_front'] ?? identity.license.fileName
+  );
   const [licRawFile, setLicRawFile] = useState<File | null>(null);
   const [licErrors, setLicErrors] = useState<Record<string, string>>({});
 
@@ -143,13 +185,76 @@ export default function IdentityVerificationSection({
     identity.medicalSelfie.medicalCertNumber
   );
   const [medExpiry, setMedExpiry] = useState(
-    identity.medicalSelfie.medicalExpiryDate
+    dbClient?.medical_cert_expires_at ?? identity.medicalSelfie.medicalExpiryDate
   );
   const [selfieFile, setSelfieFile] = useState(
-    identity.medicalSelfie.selfieFileName
+    dbDocFiles?.['selfie_with_id'] ?? identity.medicalSelfie.selfieFileName
   );
   const [selfieRawFile, setSelfieRawFile] = useState<File | null>(null);
   const [medErrors, setMedErrors] = useState<Record<string, string>>({});
+
+  // Hidratar campos persistidos desde PostgreSQL para que no se borren al enviar/recargar
+  useEffect(() => {
+    if (!dbClient) return;
+    if (dbClient.phone_whatsapp) {
+      setPhoneInput(dbClient.phone_whatsapp);
+    }
+    if (dbClient.first_name) {
+      setFirstName((prev) => (isDocLocked || !prev ? dbClient.first_name ?? '' : prev));
+    }
+    if (dbClient.last_name) {
+      setLastName((prev) => (isDocLocked || !prev ? dbClient.last_name ?? '' : prev));
+    }
+    if (dbClient.birth_date) {
+      setBirthDate((prev) => (isDocLocked || !prev ? dbClient.birth_date ?? '' : prev));
+    }
+    if (dbClient.national_id_type) {
+      const mapped = dbClient.national_id_type === 'P' ? 'Pasaporte' : 'Cédula';
+      setDocType((prev) => (isDocLocked ? mapped : prev || mapped));
+    }
+    if (dbClient.national_id_number) {
+      setDocNumber((prev) =>
+        isDocLocked || !prev ? dbClient.national_id_number ?? '' : prev
+      );
+    }
+    if (dbClient.national_id_expires_at) {
+      setDocExpiry((prev) =>
+        isDocLocked || !prev ? dbClient.national_id_expires_at ?? '' : prev
+      );
+    }
+    if (dbClient.driver_license_number) {
+      setLicNumber((prev) =>
+        isLicLocked || !prev ? dbClient.driver_license_number ?? '' : prev
+      );
+    }
+    if (dbClient.driver_license_grade) {
+      const grade = dbClient.driver_license_grade as DriverLicenseStep['grade'];
+      setLicGrade((prev) => (isLicLocked ? grade : prev || grade));
+    }
+    if (dbClient.driver_license_expires_at) {
+      setLicExpiry((prev) =>
+        isLicLocked || !prev ? dbClient.driver_license_expires_at ?? '' : prev
+      );
+    }
+    if (dbClient.medical_cert_expires_at) {
+      setMedExpiry((prev) =>
+        isSelfieLocked || !prev ? dbClient.medical_cert_expires_at ?? '' : prev
+      );
+    }
+  }, [dbClient, isDocLocked, isLicLocked, isSelfieLocked]);
+
+  useEffect(() => {
+    if (!dbDocFiles) return;
+    if (dbDocFiles['id_front'] && !isDocRejected && !docRawFile) {
+      setDocFile(dbDocFiles['id_front']);
+    }
+    if (dbDocFiles['license_front'] && !isLicRejected && !licRawFile) {
+      setLicFile(dbDocFiles['license_front']);
+    }
+    if (dbDocFiles['selfie_with_id'] && !isSelfieRejected && !selfieRawFile) {
+      setSelfieFile(dbDocFiles['selfie_with_id']);
+    }
+  }, [dbDocFiles, isDocRejected, isLicRejected, isSelfieRejected, docRawFile, licRawFile, selfieRawFile]);
 
   // Si el administrador solicitó actualización de un documento, limpiar el archivo anterior para obligar a cargar uno nuevo
   useEffect(() => {
@@ -171,6 +276,7 @@ export default function IdentityVerificationSection({
   }, [isSelfieRejected, selfieRawFile, selfieFile]);
 
   const handleSendOtp = () => {
+    if (isPhoneLocked) return;
     const digits = phoneInput.replace(/\D/g, '');
     if (digits.length < 7) {
       setPhoneError('Ingresa un número de teléfono válido.');
@@ -181,8 +287,9 @@ export default function IdentityVerificationSection({
     setOtpInput('');
   };
 
-  const handleVerifyOtp = (e: React.FormEvent) => {
+  const handleVerifyOtp = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isPhoneLocked) return;
     if (!sentCode) {
       setPhoneError('Primero solicita el código SMS.');
       return;
@@ -192,8 +299,23 @@ export default function IdentityVerificationSection({
       return;
     }
     setPhoneError(null);
-    setSentCode(null);
-    onVerifyPhone(phoneInput.trim());
+    setSubmittingStep('phone');
+    try {
+      const cleanPhone = phoneInput.trim();
+      await onVerifyPhone(cleanPhone);
+      setSentCode(null);
+      setOtpInput('');
+      onDocumentUploaded?.();
+      setToastMessage(`¡Teléfono validado y guardado (${cleanPhone})!`);
+    } catch (err) {
+      setPhoneError(
+        err instanceof Error
+          ? err.message
+          : 'No se pudo guardar tu número de teléfono. Intenta nuevamente.'
+      );
+    } finally {
+      setSubmittingStep(null);
+    }
   };
 
   const handleDocSubmit = async (e: React.FormEvent) => {
@@ -429,9 +551,9 @@ export default function IdentityVerificationSection({
             data-testid="identity-progress"
             className="text-sm font-display font-bold text-[#0F1E36] tabular-nums shrink-0"
           >
-            {dbKycStatus === 'approved'
+            {dbKycStatus === 'approved' && phoneDone
               ? `${progress.total} de ${progress.total} aprobados (100%)`
-              : `${effectiveCompleted} de ${progress.total} enviados (${effectivePercent}%)`}
+              : `${effectiveCompleted} de ${progress.total} completados (${effectivePercent}%)`}
           </div>
         </div>
         <div
@@ -461,7 +583,7 @@ export default function IdentityVerificationSection({
               </p>
             </div>
           </div>
-          <StatusIndicator status={phoneDone ? 'verificado' : identity.phone.status} />
+          <StatusIndicator status={phoneDone ? 'verificado' : 'pendiente'} />
         </div>
 
         <form onSubmit={handleVerifyOtp} noValidate className="mt-5 space-y-4">
@@ -477,23 +599,32 @@ export default function IdentityVerificationSection({
                 id="id-phone-input"
                 type="tel"
                 value={phoneInput}
+                disabled={isPhoneLocked}
                 onChange={(e) => setPhoneInput(e.target.value)}
                 placeholder="+58 412 555 1234"
-                className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] border border-[#CBD5E1] rounded-lg tabular-nums focus:outline-none focus:border-[#2B4C7E]"
+                className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] border border-[#CBD5E1] rounded-lg tabular-nums focus:outline-none focus:border-[#2B4C7E] disabled:bg-[#F8FAFC] disabled:text-[#475569] disabled:border-[#E2E8F0] disabled:cursor-not-allowed"
               />
             </div>
             <div className="sm:col-span-5">
-              <button
-                type="button"
-                onClick={handleSendOtp}
-                className="w-full min-h-[44px] px-4 py-2.5 rounded-lg border border-[#0F1E36] text-xs font-semibold text-[#0F1E36] hover:bg-[#F8FAFC] transition-colors"
-              >
-                {sentCode ? 'Reenviar código' : 'Enviar código de verificación'}
-              </button>
+              {isPhoneLocked ? (
+                <div className="w-full min-h-[44px] px-4 py-2.5 rounded-lg bg-[#E6F9FD] text-[#0086A8] text-xs font-semibold flex items-center justify-center gap-1.5">
+                  <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>Número validado</span>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleSendOtp}
+                  disabled={submittingStep === 'phone'}
+                  className="w-full min-h-[44px] px-4 py-2.5 rounded-lg border border-[#0F1E36] text-xs font-semibold text-[#0F1E36] hover:bg-[#F8FAFC] transition-colors disabled:opacity-50"
+                >
+                  {sentCode ? 'Reenviar código' : 'Enviar código de verificación'}
+                </button>
+              )}
             </div>
           </div>
 
-          {sentCode && (
+          {sentCode && !isPhoneLocked && (
             <div className="rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] p-4 space-y-3">
               <p className="text-xs text-[#0F1E36]">
                 Código enviado a <span className="font-semibold">{phoneInput}</span>.
@@ -523,9 +654,10 @@ export default function IdentityVerificationSection({
                 </div>
                 <button
                   type="submit"
-                  className="min-h-[42px] px-5 py-2 rounded-lg bg-[#00B4D8] hover:bg-[#00A2C4] text-[#0F1E36] text-xs font-semibold transition-colors whitespace-nowrap"
+                  disabled={submittingStep === 'phone'}
+                  className="min-h-[42px] px-5 py-2 rounded-lg bg-[#00B4D8] hover:bg-[#00A2C4] text-[#0F1E36] text-xs font-semibold transition-colors whitespace-nowrap disabled:opacity-50"
                 >
-                  Confirmar código
+                  {submittingStep === 'phone' ? 'Guardando...' : 'Confirmar código'}
                 </button>
               </div>
             </div>
@@ -577,9 +709,10 @@ export default function IdentityVerificationSection({
                 id="id-first-name"
                 type="text"
                 value={firstName}
+                disabled={isDocLocked}
                 onChange={(e) => setFirstName(e.target.value)}
                 placeholder="Ej. María José"
-                className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#2B4C7E]"
+                className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#2B4C7E] disabled:bg-[#F8FAFC] disabled:text-[#475569] disabled:border-[#E2E8F0] disabled:cursor-not-allowed"
               />
               {docErrors.firstName && (
                 <p role="alert" className="mt-1 text-xs text-red-700">
@@ -599,9 +732,10 @@ export default function IdentityVerificationSection({
                 id="id-last-name"
                 type="text"
                 value={lastName}
+                disabled={isDocLocked}
                 onChange={(e) => setLastName(e.target.value)}
                 placeholder="Ej. González Pérez"
-                className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#2B4C7E]"
+                className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#2B4C7E] disabled:bg-[#F8FAFC] disabled:text-[#475569] disabled:border-[#E2E8F0] disabled:cursor-not-allowed"
               />
               {docErrors.lastName && (
                 <p role="alert" className="mt-1 text-xs text-red-700">
@@ -621,8 +755,9 @@ export default function IdentityVerificationSection({
                 id="id-birth-date"
                 type="date"
                 value={birthDate}
+                disabled={isDocLocked}
                 onChange={(e) => setBirthDate(e.target.value)}
-                className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] border border-[#CBD5E1] rounded-lg tabular-nums focus:outline-none focus:border-[#2B4C7E]"
+                className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] border border-[#CBD5E1] rounded-lg tabular-nums focus:outline-none focus:border-[#2B4C7E] disabled:bg-[#F8FAFC] disabled:text-[#475569] disabled:border-[#E2E8F0] disabled:cursor-not-allowed"
               />
               {docErrors.birthDate && (
                 <p role="alert" className="mt-1 text-xs text-red-700">
@@ -643,10 +778,11 @@ export default function IdentityVerificationSection({
               <select
                 id="id-doc-type"
                 value={docType}
+                disabled={isDocLocked}
                 onChange={(e) =>
                   setDocType(e.target.value as 'Cédula' | 'Pasaporte')
                 }
-                className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] bg-white border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#2B4C7E]"
+                className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] bg-white border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#2B4C7E] disabled:bg-[#F8FAFC] disabled:text-[#475569] disabled:border-[#E2E8F0] disabled:cursor-not-allowed"
               >
                 <option value="Cédula">Cédula de identidad</option>
                 <option value="Pasaporte">Pasaporte</option>
@@ -664,9 +800,10 @@ export default function IdentityVerificationSection({
                 id="id-doc-number"
                 type="text"
                 value={docNumber}
+                disabled={isDocLocked}
                 onChange={(e) => setDocNumber(e.target.value)}
                 placeholder="Ej. V-19482711"
-                className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#2B4C7E]"
+                className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#2B4C7E] disabled:bg-[#F8FAFC] disabled:text-[#475569] disabled:border-[#E2E8F0] disabled:cursor-not-allowed"
               />
               {docErrors.docNumber && (
                 <p role="alert" className="mt-1 text-xs text-red-700">
@@ -687,8 +824,9 @@ export default function IdentityVerificationSection({
                 type="date"
                 min={todayISO}
                 value={docExpiry}
+                disabled={isDocLocked}
                 onChange={(e) => setDocExpiry(e.target.value)}
-                className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] border border-[#CBD5E1] rounded-lg tabular-nums focus:outline-none focus:border-[#2B4C7E]"
+                className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] border border-[#CBD5E1] rounded-lg tabular-nums focus:outline-none focus:border-[#2B4C7E] disabled:bg-[#F8FAFC] disabled:text-[#475569] disabled:border-[#E2E8F0] disabled:cursor-not-allowed"
               />
               {docErrors.expiryDate && (
                 <p role="alert" className="mt-1 text-xs text-red-700">
@@ -702,7 +840,11 @@ export default function IdentityVerificationSection({
             <div className="flex-1">
               <label
                 htmlFor="id-doc-file"
-                className="inline-flex items-center gap-2 min-h-[42px] px-4 py-2 rounded-lg border border-dashed border-[#94A3B8] hover:border-[#2B4C7E] text-xs font-medium text-[#0F1E36] cursor-pointer bg-[#F8FAFC]"
+                className={`inline-flex items-center gap-2 min-h-[42px] px-4 py-2 rounded-lg border border-dashed text-xs font-medium bg-[#F8FAFC] ${
+                  isDocLocked
+                    ? 'border-[#CBD5E1] text-[#64748B] cursor-not-allowed opacity-80 pointer-events-none'
+                    : 'border-[#94A3B8] hover:border-[#2B4C7E] text-[#0F1E36] cursor-pointer'
+                }`}
               >
                 <Upload className="w-4 h-4 text-[#2B4C7E]" aria-hidden="true" />
                 <span>
@@ -712,6 +854,7 @@ export default function IdentityVerificationSection({
               <input
                 id="id-doc-file"
                 type="file"
+                disabled={isDocLocked}
                 accept="image/*,.pdf"
                 onChange={(e) => {
                   const file = e.target.files?.[0];
@@ -800,9 +943,10 @@ export default function IdentityVerificationSection({
                 id="lic-number"
                 type="text"
                 value={licNumber}
+                disabled={isLicLocked}
                 onChange={(e) => setLicNumber(e.target.value)}
                 placeholder="Ej. LIC-19482711"
-                className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#2B4C7E]"
+                className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#2B4C7E] disabled:bg-[#F8FAFC] disabled:text-[#475569] disabled:border-[#E2E8F0] disabled:cursor-not-allowed"
               />
               {licErrors.licenseNumber && (
                 <p role="alert" className="mt-1 text-xs text-red-700">
@@ -821,10 +965,11 @@ export default function IdentityVerificationSection({
               <select
                 id="lic-grade"
                 value={licGrade}
+                disabled={isLicLocked}
                 onChange={(e) =>
                   setLicGrade(e.target.value as DriverLicenseStep['grade'])
                 }
-                className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] bg-white border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#2B4C7E]"
+                className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] bg-white border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#2B4C7E] disabled:bg-[#F8FAFC] disabled:text-[#475569] disabled:border-[#E2E8F0] disabled:cursor-not-allowed"
               >
                 <option value="3er grado">3er grado (Particular)</option>
                 <option value="4to grado">4to grado</option>
@@ -845,8 +990,9 @@ export default function IdentityVerificationSection({
                 type="date"
                 min={todayISO}
                 value={licExpiry}
+                disabled={isLicLocked}
                 onChange={(e) => setLicExpiry(e.target.value)}
-                className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] border border-[#CBD5E1] rounded-lg tabular-nums focus:outline-none focus:border-[#2B4C7E]"
+                className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] border border-[#CBD5E1] rounded-lg tabular-nums focus:outline-none focus:border-[#2B4C7E] disabled:bg-[#F8FAFC] disabled:text-[#475569] disabled:border-[#E2E8F0] disabled:cursor-not-allowed"
               />
               {licErrors.expiryDate && (
                 <p role="alert" className="mt-1 text-xs text-red-700">
@@ -860,7 +1006,11 @@ export default function IdentityVerificationSection({
             <div className="flex-1">
               <label
                 htmlFor="lic-file"
-                className="inline-flex items-center gap-2 min-h-[42px] px-4 py-2 rounded-lg border border-dashed border-[#94A3B8] hover:border-[#2B4C7E] text-xs font-medium text-[#0F1E36] cursor-pointer bg-[#F8FAFC]"
+                className={`inline-flex items-center gap-2 min-h-[42px] px-4 py-2 rounded-lg border border-dashed text-xs font-medium bg-[#F8FAFC] ${
+                  isLicLocked
+                    ? 'border-[#CBD5E1] text-[#64748B] cursor-not-allowed opacity-80 pointer-events-none'
+                    : 'border-[#94A3B8] hover:border-[#2B4C7E] text-[#0F1E36] cursor-pointer'
+                }`}
               >
                 <Upload className="w-4 h-4 text-[#2B4C7E]" aria-hidden="true" />
                 <span>
@@ -870,6 +1020,7 @@ export default function IdentityVerificationSection({
               <input
                 id="lic-file"
                 type="file"
+                disabled={isLicLocked}
                 accept="image/*,.pdf"
                 onChange={(e) => {
                   const file = e.target.files?.[0];
@@ -959,9 +1110,10 @@ export default function IdentityVerificationSection({
                 id="med-number"
                 type="text"
                 value={medNumber}
+                disabled={isSelfieLocked}
                 onChange={(e) => setMedNumber(e.target.value)}
-                placeholder="Ej. CM-902418"
-                className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#2B4C7E]"
+                placeholder={isSelfieLocked ? 'Registrado en expediente' : 'Ej. CM-902418'}
+                className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#2B4C7E] disabled:bg-[#F8FAFC] disabled:text-[#475569] disabled:border-[#E2E8F0] disabled:cursor-not-allowed"
               />
               {medErrors.medicalCertNumber && (
                 <p role="alert" className="mt-1 text-xs text-red-700">
@@ -982,8 +1134,9 @@ export default function IdentityVerificationSection({
                 type="date"
                 min={todayISO}
                 value={medExpiry}
+                disabled={isSelfieLocked}
                 onChange={(e) => setMedExpiry(e.target.value)}
-                className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] border border-[#CBD5E1] rounded-lg tabular-nums focus:outline-none focus:border-[#2B4C7E]"
+                className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] border border-[#CBD5E1] rounded-lg tabular-nums focus:outline-none focus:border-[#2B4C7E] disabled:bg-[#F8FAFC] disabled:text-[#475569] disabled:border-[#E2E8F0] disabled:cursor-not-allowed"
               />
               {medErrors.medicalExpiryDate && (
                 <p role="alert" className="mt-1 text-xs text-red-700">
@@ -997,7 +1150,11 @@ export default function IdentityVerificationSection({
             <div className="flex-1">
               <label
                 htmlFor="selfie-file"
-                className="inline-flex items-center gap-2 min-h-[42px] px-4 py-2 rounded-lg border border-dashed border-[#94A3B8] hover:border-[#2B4C7E] text-xs font-medium text-[#0F1E36] cursor-pointer bg-[#F8FAFC]"
+                className={`inline-flex items-center gap-2 min-h-[42px] px-4 py-2 rounded-lg border border-dashed text-xs font-medium bg-[#F8FAFC] ${
+                  isSelfieLocked
+                    ? 'border-[#CBD5E1] text-[#64748B] cursor-not-allowed opacity-80 pointer-events-none'
+                    : 'border-[#94A3B8] hover:border-[#2B4C7E] text-[#0F1E36] cursor-pointer'
+                }`}
               >
                 <Camera className="w-4 h-4 text-[#2B4C7E]" aria-hidden="true" />
                 <span>
@@ -1009,6 +1166,7 @@ export default function IdentityVerificationSection({
               <input
                 id="selfie-file"
                 type="file"
+                disabled={isSelfieLocked}
                 accept="image/*"
                 capture="user"
                 onChange={(e) => {
