@@ -431,6 +431,7 @@ export interface Database {
           reference_code: string | null;
           receipt_storage_path: string | null;
           status: 'pending' | 'completed' | 'failed';
+          recipient_account_json: Json | null;
           processed_by: string | null;
           processed_at: string | null;
           created_at: string;
@@ -444,6 +445,7 @@ export interface Database {
           amount_usd: number;
           reference_code?: string | null;
           status?: 'pending' | 'completed' | 'failed';
+          recipient_account_json?: Json | null;
           processed_by?: string | null;
           processed_at?: string | null;
           created_at?: string;
