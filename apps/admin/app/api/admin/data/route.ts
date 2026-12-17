@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getDocTypeLabel } from '@ruedalo/types';
 import { requireActiveAdmin } from '@/lib/server-admin-auth';
+import { normalizeFuelType } from '@/lib/rental-logic';
 import type {
   AdminBooking,
   AdminBookingStatus,
@@ -135,9 +136,9 @@ export async function GET() {
       const vehBookings = rawBookings.filter(
         (b) => b.vehicle_id === v.id && ['confirmed', 'in_progress', 'completed', 'closed'].includes(b.status)
       );
-      const fuelStr = String(v.fuel_type ?? 'Gasolina');
+      const fuel = normalizeFuelType(v.fuel_type as string | null | undefined);
       const category =
-        fuelStr.toLowerCase().includes('eléctr') || fuelStr.toLowerCase().includes('electr')
+        fuel === 'Eléctrico'
           ? 'Eléctricos'
           : v.body_type === '4x4' || v.body_type === 'pickup'
             ? '4x4'
@@ -160,7 +161,7 @@ export async function GET() {
         tripsCount: vehBookings.length,
         seats: Number(v.seats ?? 5),
         transmission: v.transmission === 'automatic' ? 'Automático' : 'Sincrónico',
-        fuel: fuelStr as AdminVehicle['fuel'],
+        fuel,
         mileagePolicy: `${Number(v.daily_km_limit ?? 300)} km/día incluidos`,
         imageUrl: cover?.public_url?.startsWith('http')
           ? cover.public_url

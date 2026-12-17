@@ -5,7 +5,9 @@ import {
   calculateTripDays,
   calculateTripPricing,
   filterAndSortVehicles,
+  formatHybridFuel,
   isVehicleAvailableWithBuffer,
+  normalizeFuelType,
   validateBookingForm,
   validateHostListingForm,
 } from './rental-logic';
@@ -145,5 +147,19 @@ test('isVehicleAvailableWithBuffer blocks +2 safety days after booking end', () 
   assert.equal(
     isVehicleAvailableWithBuffer(bookedRanges, '2026-12-03', '2026-12-05', 2),
     true
+  );
+});
+
+test('fuel helpers support Gasoil, Gas, and dual-fuel Hybrid combinations', () => {
+  assert.equal(normalizeFuelType('Gasoil'), 'Gasoil');
+  assert.equal(normalizeFuelType('diesel'), 'Gasoil');
+  assert.equal(normalizeFuelType('Gas'), 'Gas');
+  assert.equal(normalizeFuelType('Eléctrico'), 'Eléctrico');
+  const dual = formatHybridFuel('Gasolina', 'Gas');
+  assert.equal(dual, 'Híbrido (Gasolina / Gas)');
+  assert.equal(normalizeFuelType(dual), 'Híbrido (Gasolina / Gas)');
+  assert.equal(
+    normalizeFuelType('Híbrido (Gasolina / Eléctrico)'),
+    'Híbrido (Gasolina / Eléctrico)'
   );
 });
