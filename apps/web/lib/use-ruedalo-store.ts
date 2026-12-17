@@ -2,10 +2,10 @@
 
 import { useMemo, useSyncExternalStore, useCallback, useEffect, useState } from 'react';
 import { createBrowserSupabaseClient } from '@ruedalo/db';
-import { CATEGORY_FALLBACK_IMAGE } from '@/lib/catalog';
 import {
   isVehicleAvailableWithBuffer,
   normalizeFuelType,
+  resolveVehiclePhotoUrl,
   type BookingRecord,
   type Vehicle,
   type VehicleCategory,
@@ -115,7 +115,7 @@ export function useRuedaloStore() {
         const [{ data }, { data: unavailableRanges }] = await Promise.all([
           supabase
             .from('vehicles')
-            .select('id, host_id, make, model, year, body_type, city, airport_delivery_available, daily_rate_usd, security_deposit_usd, daily_km_limit, seats, transmission, fuel_type, zone, description, vehicle_photos(public_url, is_cover, sort_order)')
+            .select('id, host_id, make, model, year, body_type, city, airport_delivery_available, daily_rate_usd, security_deposit_usd, daily_km_limit, seats, transmission, fuel_type, zone, description, vehicle_photos(object_key, public_url, is_cover, sort_order)')
             .eq('status', 'approved')
             .order('created_at', { ascending: false }),
           supabase.rpc('get_vehicle_unavailable_ranges'),
@@ -150,13 +150,13 @@ export function useRuedaloStore() {
                 : body === 'suv' || body === 'van'
                   ? 'SUV'
                   : 'Sedán';
-          const photos = ((v.vehicle_photos as { public_url: string; is_cover: boolean; sort_order?: number }[] | null) ?? [])
+          const photos = ((v.vehicle_photos as { object_key?: string; public_url?: string; is_cover: boolean; sort_order?: number }[] | null) ?? [])
             .slice()
             .sort((a, b) => (a.is_cover === b.is_cover ? (a.sort_order ?? 0) - (b.sort_order ?? 0) : a.is_cover ? -1 : 1));
           const validUrls = photos
-            .map((p) => p.public_url)
-            .filter((u): u is string => typeof u === 'string' && u.startsWith('http'));
-          const imageUrl = validUrls[0] ?? CATEGORY_FALLBACK_IMAGE[category];
+            .map((p) => resolveVehiclePhotoUrl(p.public_url, p.object_key))
+            .filter((u): u is string => Boolean(u));
+          const imageUrl = validUrls[0] ?? '';
           const kmLimit = Number(v.daily_km_limit ?? 300);
           return {
             id: String(v.id),
@@ -176,7 +176,7 @@ export function useRuedaloStore() {
             fuel,
             mileagePolicy: `${kmLimit} km/día incluidos`,
             imageUrl,
-            images: validUrls.length > 0 ? validUrls : [imageUrl],
+            images: validUrls,
             hostName: 'Anfitrión verificado',
             hostId: String(v.host_id ?? ''),
             hostTrips: 0,

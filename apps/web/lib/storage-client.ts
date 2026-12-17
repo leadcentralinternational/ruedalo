@@ -193,6 +193,22 @@ export async function uploadVehiclePhotoToR2(params: {
 
   return {
     objectKey: presignData.objectKey,
-    publicUrl: presignData.publicUrl ?? presignData.objectKey,
+    publicUrl:
+      presignData.publicUrl ?? `/api/storage/r2-image/${presignData.objectKey}`,
   };
+}
+
+/**
+ * Elimina una foto de vehículo de Cloudflare R2 cuando el anfitrión la remueve al editar.
+ */
+export async function deleteVehiclePhotoFromR2(objectKey: string): Promise<void> {
+  const res = await fetch('/api/storage/r2-object', {
+    method: 'DELETE',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ objectKey }),
+  });
+  if (!res.ok) {
+    const data = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(data.error ?? `No se pudo eliminar la imagen en R2 (HTTP ${res.status})`);
+  }
 }

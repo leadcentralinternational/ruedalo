@@ -292,14 +292,21 @@ export default function AdminFleetSection({
                     <td className="py-3 px-3 max-w-[215px]">
                       <div className="flex items-center gap-2.5">
                         <div className="relative w-12 h-9 rounded-md overflow-hidden bg-[#F1F5F9] shrink-0">
-                          <Image
-                            src={vehicle.imageUrl}
-                            alt={vehicle.title}
-                            fill
-                            sizes="48px"
-                            referrerPolicy="no-referrer"
-                            className="object-cover"
-                          />
+                          {vehicle.imageUrl ? (
+                            <Image
+                              src={vehicle.imageUrl}
+                              alt={vehicle.title}
+                              fill
+                              unoptimized
+                              sizes="48px"
+                              referrerPolicy="no-referrer"
+                              className="object-cover"
+                            />
+                          ) : (
+                            <div className="w-full h-full flex items-center justify-center text-[10px] text-[#94A3B8]">
+                              —
+                            </div>
+                          )}
                         </div>
                         <div className="min-w-0">
                           <p className="font-medium text-[#0F1E36] truncate text-[13px]">
@@ -412,14 +419,21 @@ export default function AdminFleetSection({
 
             <div className="flex-1 overflow-y-auto px-6 py-5 space-y-5">
               <div className="relative w-full h-44 rounded-xl overflow-hidden bg-[#F1F5F9]">
-                <Image
-                  src={selectedVehicle.imageUrl}
-                  alt={selectedVehicle.title}
-                  fill
-                  sizes="400px"
-                  referrerPolicy="no-referrer"
-                  className="object-cover"
-                />
+                {selectedVehicle.imageUrl ? (
+                  <Image
+                    src={selectedVehicle.imageUrl}
+                    alt={selectedVehicle.title}
+                    fill
+                    unoptimized
+                    sizes="400px"
+                    referrerPolicy="no-referrer"
+                    className="object-cover"
+                  />
+                ) : (
+                  <div className="w-full h-full flex items-center justify-center text-xs text-[#94A3B8]">
+                    Sin fotos cargadas
+                  </div>
+                )}
               </div>
 
               <div className="grid grid-cols-2 gap-3 text-xs pb-4 border-b border-[#E2E8F0]">
