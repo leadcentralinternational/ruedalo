@@ -14,6 +14,7 @@ import {
   Check,
   Wallet,
   Power,
+  Pencil,
 } from 'lucide-react';
 import {
   computePaymentMethodMetrics,
@@ -28,11 +29,41 @@ interface AdminFinanceSectionProps {
   bookings: AdminBooking[];
   kpis: DashboardKpis;
   hostSharePercent: number;
+  enabledPayments?: string[];
   onMarkPayoutSettled: (bookingId: string, reference: string) => void;
   onUpdateDepositStatus: (
     bookingId: string,
     status: AdminBooking['depositStatus']
   ) => void;
+}
+
+const DEFAULT_ENABLED_PAYMENTS = ['Tarjeta', 'Zelle', 'Binance Pay', 'Pago Móvil'];
+
+function getDefaultFieldsForMethod(methodName: string): { label: string; value: string }[] {
+  const key = methodName.trim().toLowerCase();
+  if (key.includes('zelle')) {
+    return [
+      { label: 'Correo / Teléfono Zelle', value: '' },
+      { label: 'Titular', value: '' },
+    ];
+  }
+  if (key.includes('móvil') || key.includes('movil')) {
+    return [
+      { label: 'Banco', value: '' },
+      { label: 'Teléfono', value: '' },
+      { label: 'Cédula / RIF', value: '' },
+    ];
+  }
+  if (key.includes('binance')) {
+    return [
+      { label: 'Correo / Pay ID', value: '' },
+      { label: 'Titular', value: '' },
+    ];
+  }
+  return [
+    { label: 'Nro de cuenta', value: '' },
+    { label: 'Titular', value: '' },
+  ];
 }
 
 interface DbPaymentRow {
@@ -88,9 +119,18 @@ export default function AdminFinanceSection({
   bookings,
   kpis,
   hostSharePercent,
+  enabledPayments,
   onMarkPayoutSettled,
   onUpdateDepositStatus,
 }: AdminFinanceSectionProps) {
+  const allowedMethods = useMemo(
+    () =>
+      enabledPayments && enabledPayments.length > 0
+        ? enabledPayments
+        : DEFAULT_ENABLED_PAYMENTS,
+    [enabledPayments]
+  );
+
   const [activeTab, setActiveTab] = useState<'pagos' | 'metodos' | 'liquidaciones' | 'depositos'>(
     'pagos'
   );
@@ -99,12 +139,31 @@ export default function AdminFinanceSection({
   const [payoutOrders, setPayoutOrders] = useState<DbPayoutOrder[]>([]);
   const [payoutRefs, setPayoutRefs] = useState<Record<string, string>>({});
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
-  const [newMethodName, setNewMethodName] = useState('');
-  const [newMethodFields, setNewMethodFields] = useState<{ label: string; value: string }[]>([
-    { label: 'Nro de cuenta', value: '' },
-    { label: 'Titular', value: '' },
-  ]);
+  const [newMethodName, setNewMethodName] = useState<string>(() => allowedMethods[0] ?? '');
+  const [newMethodFields, setNewMethodFields] = useState<{ label: string; value: string }[]>(() =>
+    getDefaultFieldsForMethod(allowedMethods[0] ?? '')
+  );
   const [methodNotice, setMethodNotice] = useState<string | null>(null);
+
+  const selectMethodForForm = (methodName: string, existingList: DbPaymentMethod[] = paymentMethods) => {
+    setNewMethodName(methodName);
+    setMethodNotice(null);
+    const existing = existingList.find(
+      (m) => m.name.trim().toLowerCase() === methodName.trim().toLowerCase()
+    );
+    if (existing && existing.fields_json.length > 0) {
+      setNewMethodFields(existing.fields_json.map((f) => ({ label: f.label, value: f.value })));
+    } else {
+      setNewMethodFields(getDefaultFieldsForMethod(methodName));
+    }
+  };
+
+  useEffect(() => {
+    if (allowedMethods.length === 0) return;
+    if (!allowedMethods.includes(newMethodName)) {
+      selectMethodForForm(allowedMethods[0], paymentMethods);
+    }
+  }, [allowedMethods]);
 
   const loadFinanceData = () => {
     fetch('/api/admin/payments')
@@ -182,6 +241,10 @@ export default function AdminFinanceSection({
   const handleCreateMethod = async (e: React.FormEvent) => {
     e.preventDefault();
     setMethodNotice(null);
+    if (!newMethodName) {
+      setMethodNotice('Selecciona un método habilitado de la lista.');
+      return;
+    }
     const res = await fetch('/api/admin/payment-methods', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -190,17 +253,16 @@ export default function AdminFinanceSection({
         fields: newMethodFields,
       }),
     });
-    const data = (await res.json()) as { ok?: boolean; error?: string };
+    const data = (await res.json()) as { ok?: boolean; error?: string; updated?: boolean };
     if (!data.ok) {
       setMethodNotice(data.error ?? 'Error al guardar método de pago.');
       return;
     }
-    setNewMethodName('');
-    setNewMethodFields([
-      { label: 'Nro de cuenta', value: '' },
-      { label: 'Titular', value: '' },
-    ]);
-    setMethodNotice('Método de pago guardado y activo para el cliente.');
+    setMethodNotice(
+      data.updated
+        ? `Datos de "${newMethodName}" actualizados y vinculados con la pasarela.`
+        : `Datos de "${newMethodName}" guardados y vinculados con la pasarela.`
+    );
     loadFinanceData();
   };
 
@@ -486,28 +548,44 @@ export default function AdminFinanceSection({
             <form onSubmit={handleCreateMethod} className="lg:col-span-6 space-y-4">
               <div>
                 <h3 className="text-sm font-bold text-[#0F1E36]">
-                  Crear método de pago configurable
+                  Configurar datos de método habilitado
                 </h3>
                 <p className="text-xs text-[#64748B] mt-1 leading-relaxed">
-                  Los métodos activos creados aquí se muestran al cliente en el{' '}
-                  <strong className="text-[#0F1E36]">modal de datos de pago</strong> (listos para
-                  copiar) y a los anfitriones en{' '}
-                  <strong className="text-[#0F1E36]">Mi Perfil → Datos de cuenta</strong> para
-                  registrar su cuenta de cobro.
+                  Selecciona de la lista plegable uno de los métodos habilitados en{' '}
+                  <strong className="text-[#0F1E36]">Configuración</strong> para vincular sus datos
+                  receptores directamente con el selector y modal de la pasarela de pago.
                 </p>
               </div>
               <div>
-                <label className="block text-xs font-medium text-[#0F1E36]">
-                  Nombre del método (ej. Zelle, Pago Móvil, Binance)
+                <label
+                  htmlFor="finance-method-select"
+                  className="block text-xs font-medium text-[#0F1E36]"
+                >
+                  Método de pago habilitado (desde Configuración)
                 </label>
-                <input
-                  type="text"
+                <select
+                  id="finance-method-select"
                   required
                   value={newMethodName}
-                  onChange={(e) => setNewMethodName(e.target.value)}
-                  placeholder="Ej. Zelle"
-                  className="mt-1 w-full rounded-lg border border-[#CBD5E1] px-3 py-2 text-sm text-[#0F1E36]"
-                />
+                  onChange={(e) => selectMethodForForm(e.target.value)}
+                  className="mt-1 w-full min-h-[42px] rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-sm text-[#0F1E36] focus:outline-none focus:border-[#2B4C7E]"
+                >
+                  {allowedMethods.map((methodOption) => {
+                    const alreadyConfigured = paymentMethods.some(
+                      (m) => m.name.trim().toLowerCase() === methodOption.trim().toLowerCase()
+                    );
+                    return (
+                      <option key={methodOption} value={methodOption}>
+                        {methodOption}
+                        {alreadyConfigured ? ' (ya configurado — editar datos)' : ''}
+                      </option>
+                    );
+                  })}
+                </select>
+                <p className="mt-1 text-[11px] text-[#64748B]">
+                  Para agregar o quitar opciones de esta lista, habilítalas en{' '}
+                  <strong>Configuración → Métodos de pago habilitados</strong>.
+                </p>
               </div>
 
               <div className="space-y-2.5">
@@ -577,7 +655,11 @@ export default function AdminFinanceSection({
                 type="submit"
                 className="px-4 py-2 rounded-lg bg-[#0F1E36] hover:bg-[#2B4C7E] text-white text-xs font-semibold"
               >
-                Guardar método de pago
+                {paymentMethods.some(
+                  (m) => m.name.trim().toLowerCase() === newMethodName.trim().toLowerCase()
+                )
+                  ? `Actualizar datos de ${newMethodName}`
+                  : `Guardar datos de ${newMethodName}`}
               </button>
             </form>
 
@@ -588,59 +670,79 @@ export default function AdminFinanceSection({
               </h3>
               {paymentMethods.length === 0 ? (
                 <p className="text-xs text-[#64748B]">
-                  Aún no hay métodos creados. Crea uno a la izquierda para habilitarlo en el modal
-                  de pago del cliente.
+                  Aún no hay datos bancarios cargados. Selecciona un método a la izquierda y guarda
+                  los datos para que aparezcan en el modal de la pasarela.
                 </p>
               ) : (
                 <div className="space-y-3">
-                  {paymentMethods.map((m) => (
-                    <div
-                      key={m.id}
-                      className={`rounded-xl border p-4 flex items-start justify-between gap-3 ${
-                        m.is_active
-                          ? 'border-[#E2E8F0] bg-white'
-                          : 'border-[#E2E8F0] bg-[#F8FAFC] opacity-75'
-                      }`}
-                    >
-                      <div className="space-y-1 min-w-0">
-                        <div className="flex items-center gap-2">
-                          <p className="text-sm font-bold text-[#0F1E36]">{m.name}</p>
-                          <span
-                            className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
-                              m.is_active
-                                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                                : 'bg-slate-100 text-slate-600 border border-slate-200'
-                            }`}
-                          >
-                            {m.is_active ? 'Activo' : 'Inactivo'}
-                          </span>
+                  {paymentMethods.map((m) => {
+                    const isEnabledInConfig = allowedMethods.some(
+                      (a) => a.trim().toLowerCase() === m.name.trim().toLowerCase()
+                    );
+                    return (
+                      <div
+                        key={m.id}
+                        className={`rounded-xl border p-4 flex items-start justify-between gap-3 ${
+                          m.is_active && isEnabledInConfig
+                            ? 'border-[#E2E8F0] bg-white'
+                            : 'border-[#E2E8F0] bg-[#F8FAFC] opacity-75'
+                        }`}
+                      >
+                        <div className="space-y-1 min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <p className="text-sm font-bold text-[#0F1E36]">{m.name}</p>
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                                m.is_active
+                                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                  : 'bg-slate-100 text-slate-600 border border-slate-200'
+                              }`}
+                            >
+                              {m.is_active ? 'Activo' : 'Inactivo'}
+                            </span>
+                            {!isEnabledInConfig && (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
+                                Deshabilitado en Configuración
+                              </span>
+                            )}
+                          </div>
+                          {m.fields_json.map((f, i) => (
+                            <p key={i} className="text-xs text-[#64748B] break-all">
+                              <span className="font-semibold text-[#0F1E36]">{f.label}:</span>{' '}
+                              {f.value}
+                            </p>
+                          ))}
                         </div>
-                        {m.fields_json.map((f, i) => (
-                          <p key={i} className="text-xs text-[#64748B] break-all">
-                            <span className="font-semibold text-[#0F1E36]">{f.label}:</span>{' '}
-                            {f.value}
-                          </p>
-                        ))}
+                        <div className="flex flex-col items-end gap-1.5 shrink-0">
+                          {isEnabledInConfig && (
+                            <button
+                              type="button"
+                              onClick={() => selectMethodForForm(m.name)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-[#CBD5E1] bg-white hover:bg-[#F8FAFC] text-[11px] font-semibold text-[#0F1E36]"
+                            >
+                              <Pencil className="w-3 h-3" aria-hidden="true" />
+                              <span>Editar</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => void handleToggleMethodActive(m)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-[#CBD5E1] bg-white hover:bg-[#F8FAFC] text-[11px] font-semibold text-[#0F1E36]"
+                          >
+                            <Power className="w-3 h-3" aria-hidden="true" />
+                            <span>{m.is_active ? 'Desactivar' : 'Activar'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteMethod(m.id)}
+                            className="text-xs text-[#B91C1C] hover:underline"
+                          >
+                            Eliminar
+                          </button>
+                        </div>
                       </div>
-                      <div className="flex flex-col items-end gap-1.5 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => void handleToggleMethodActive(m)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-[#CBD5E1] bg-white hover:bg-[#F8FAFC] text-[11px] font-semibold text-[#0F1E36]"
-                        >
-                          <Power className="w-3 h-3" aria-hidden="true" />
-                          <span>{m.is_active ? 'Desactivar' : 'Activar'}</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void handleDeleteMethod(m.id)}
-                          className="text-xs text-[#B91C1C] hover:underline"
-                        >
-                          Eliminar
-                        </button>
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>

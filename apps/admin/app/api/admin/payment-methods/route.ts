@@ -47,21 +47,41 @@ export async function POST(request: Request) {
       );
     }
 
-    const { data, error } = await auth.ctx.adminClient
+    // Si ya existe un método con el mismo nombre (vinculado a Configuración), actualizamos sus campos en lugar de duplicarlo
+    const { data: existing } = await auth.ctx.adminClient
       .from('payment_methods')
-      .insert({
-        name: cleanName,
-        fields_json: cleanFields,
-        is_active: true,
-        created_by: auth.ctx.adminRow.id,
-      })
-      .select('*')
-      .single();
+      .select('id')
+      .ilike('name', cleanName)
+      .maybeSingle();
+
+    const now = new Date().toISOString();
+    const { data, error } = existing
+      ? await auth.ctx.adminClient
+          .from('payment_methods')
+          .update({
+            name: cleanName,
+            fields_json: cleanFields,
+            is_active: true,
+            updated_at: now,
+          })
+          .eq('id', existing.id)
+          .select('*')
+          .single()
+      : await auth.ctx.adminClient
+          .from('payment_methods')
+          .insert({
+            name: cleanName,
+            fields_json: cleanFields,
+            is_active: true,
+            created_by: auth.ctx.adminRow.id,
+          })
+          .select('*')
+          .single();
 
     if (error) {
       return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
     }
-    return NextResponse.json({ ok: true, item: data });
+    return NextResponse.json({ ok: true, item: data, updated: Boolean(existing) });
   } catch (err) {
     return NextResponse.json(
       { ok: false, error: err instanceof Error ? err.message : 'Error interno' },
