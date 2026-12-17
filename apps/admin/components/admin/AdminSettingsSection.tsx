@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { CheckCircle2, RotateCcw } from 'lucide-react';
 import {
   DEFAULT_PLATFORM_SETTINGS,
@@ -31,6 +31,10 @@ export default function AdminSettingsSection({
   const [draft, setDraft] = useState<PlatformSettings>(settings);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    setDraft(settings);
+  }, [settings]);
 
   const toggleCity = (city: string) => {
     setDraft((prev) => {
@@ -250,7 +254,7 @@ export default function AdminSettingsSection({
                 Métodos de pago habilitados
               </h2>
               <p className="text-xs text-[#64748B] mt-0.5">
-                Medios aceptados en checkout y custodia
+                Medios aceptados en checkout, Finanzas y cuentas de cobro de anfitriones
               </p>
             </div>
             <div className="space-y-2">
