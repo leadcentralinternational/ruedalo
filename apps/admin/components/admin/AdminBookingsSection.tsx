@@ -449,14 +449,21 @@ export default function AdminBookingsSection({
               {/* Vehicle preview */}
               <div className="flex items-center gap-4 pb-5 border-b border-[#E2E8F0]">
                 <div className="relative w-24 h-16 rounded-lg overflow-hidden bg-[#F1F5F9] shrink-0">
-                  <Image
-                    src={selectedBooking.vehicleImage}
-                    alt={selectedBooking.vehicleTitle}
-                    fill
-                    sizes="96px"
-                    referrerPolicy="no-referrer"
-                    className="object-cover"
-                  />
+                  {selectedBooking.vehicleImage ? (
+                    <Image
+                      src={selectedBooking.vehicleImage}
+                      alt={selectedBooking.vehicleTitle}
+                      fill
+                      unoptimized
+                      sizes="96px"
+                      referrerPolicy="no-referrer"
+                      className="object-cover"
+                    />
+                  ) : (
+                    <div className="w-full h-full flex items-center justify-center text-[10px] text-[#94A3B8]">
+                      Sin foto
+                    </div>
+                  )}
                 </div>
                 <div className="min-w-0">
                   <BookingStatusLabel status={selectedBooking.status} />

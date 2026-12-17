@@ -22,7 +22,7 @@ import {
   type Vehicle,
   type VehicleCategory,
 } from '@/lib/rental-logic';
-import { CATEGORY_FALLBACK_IMAGE, POPULAR_CITIES } from '@/lib/catalog';
+import { POPULAR_CITIES } from '@/lib/catalog';
 
 type HostCategory = Exclude<VehicleCategory, 'Todos' | 'Aeropuerto'>;
 
@@ -168,7 +168,7 @@ export default function PublishCarPageClient() {
     const seatsNum = Math.max(2, Math.min(9, Number(form.seats) || 5));
     const localVehicleId = `veh-host-${Date.now()}`;
 
-    let finalImageUrl = CATEGORY_FALLBACK_IMAGE[form.category];
+    let finalImageUrl = '';
     const uploadedPhotos: { objectKey: string; publicUrl: string }[] = [];
 
     try {
@@ -193,9 +193,10 @@ export default function PublishCarPageClient() {
           publicUrl: uploaded.publicUrl,
         });
       }
-      if (uploadedPhotos[0]?.publicUrl.startsWith('http')) {
-        finalImageUrl = uploadedPhotos[0].publicUrl;
+      if (uploadedPhotos.length < 5) {
+        throw new Error('Debes cargar al menos 5 fotos reales del vehículo antes de publicar.');
       }
+      finalImageUrl = uploadedPhotos[0].publicUrl;
 
       const supabase = createBrowserSupabaseClient();
       const { data: authData } = await supabase.auth.getUser();
@@ -235,16 +236,17 @@ export default function PublishCarPageClient() {
         }
 
         if (insertedVehicle) {
-          if (uploadedPhotos.length > 0) {
-            await supabase.from('vehicle_photos').insert(
-              uploadedPhotos.map((p, idx) => ({
-                vehicle_id: insertedVehicle.id,
-                object_key: p.objectKey,
-                public_url: p.publicUrl,
-                is_cover: idx === 0,
-                sort_order: idx,
-              }))
-            );
+          const { error: photoInsErr } = await supabase.from('vehicle_photos').insert(
+            uploadedPhotos.map((p, idx) => ({
+              vehicle_id: insertedVehicle.id,
+              object_key: p.objectKey,
+              public_url: p.publicUrl,
+              is_cover: idx === 0,
+              sort_order: idx,
+            }))
+          );
+          if (photoInsErr) {
+            throw new Error(`No se pudieron guardar las fotos del vehículo: ${photoInsErr.message}`);
           }
           if (titleDocFile) {
             await uploadPrivateKyvDocument({
@@ -994,12 +996,23 @@ export default function PublishCarPageClient() {
                   </div>
 
                   <div>
-                    <label
-                      htmlFor="host-photo"
-                      className="block text-xs font-medium text-[#0F1E36]"
-                    >
-                      Fotos reales del vehículo (mínimo 5 fotos · formato banner)
-                    </label>
+                    <div className="flex items-center justify-between gap-2">
+                      <label
+                        htmlFor="host-photo"
+                        className="block text-xs font-medium text-[#0F1E36]"
+                      >
+                        Fotos reales del vehículo (mínimo 5 fotos obligatorias)
+                      </label>
+                      <span
+                        className={`text-[11px] font-semibold px-2 py-0.5 rounded-full tabular-nums ${
+                          photoFiles.length >= 5
+                            ? 'bg-[#F0FDFA] text-[#0086A8]'
+                            : 'bg-amber-50 text-amber-700'
+                        }`}
+                      >
+                        {photoFiles.length} / 5 mínimas
+                      </span>
+                    </div>
                     <label
                       htmlFor="host-photo"
                       className="mt-1.5 flex items-center gap-3 px-4 py-3 border border-dashed border-[#CBD5E1] rounded-lg cursor-pointer hover:border-[#2B4C7E] bg-[#F8FAFC]"
@@ -1007,7 +1020,7 @@ export default function PublishCarPageClient() {
                       <Upload className="w-4 h-4 text-[#2B4C7E] shrink-0" aria-hidden="true" />
                       <span className="text-xs text-[#0F1E36] truncate">
                         {photoFiles.length > 0
-                          ? `${photoFiles.length} foto(s) cargada(s) · Agregar más`
+                          ? `${photoFiles.length} foto(s) cargada(s) · ${photoFiles.length < 5 ? `Faltan ${5 - photoFiles.length} obligatoria(s)` : 'Agregar más fotos'}`
                           : 'Seleccionar al menos 5 imágenes reales (JPEG, PNG o WebP)'}
                       </span>
                       <input
@@ -1018,6 +1031,7 @@ export default function PublishCarPageClient() {
                         className="sr-only"
                         onChange={(e) => {
                           const selected = Array.from(e.target.files ?? []);
+                          e.target.value = '';
                           if (selected.length === 0) return;
                           setPhotoFiles((prev) => [...prev, ...selected]);
                           setPhotoPreviewUrls((prev) => [
@@ -1164,10 +1178,14 @@ export default function PublishCarPageClient() {
                 <div className="pt-2 flex flex-col sm:flex-row items-center gap-3">
                   <button
                     type="submit"
-                    disabled={isPublishing}
-                    className="w-full sm:w-auto min-h-[48px] px-7 py-3 rounded-xl bg-[#00B4D8] hover:bg-[#00A2C4] disabled:opacity-60 text-[#0F1E36] font-semibold text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F1E36]"
+                    disabled={isPublishing || photoFiles.length < 5}
+                    className="w-full sm:w-auto min-h-[48px] px-7 py-3 rounded-xl bg-[#00B4D8] hover:bg-[#00A2C4] disabled:opacity-50 disabled:cursor-not-allowed text-[#0F1E36] font-semibold text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F1E36]"
                   >
-                    {isPublishing ? 'Subiendo foto y publicando...' : 'Publicar vehículo ahora'}
+                    {isPublishing
+                      ? 'Subiendo fotos y enviando...'
+                      : photoFiles.length < 5
+                        ? `Carga 5 fotos mínimas (${photoFiles.length}/5)`
+                        : 'Publicar vehículo ahora'}
                   </button>
                   <Link
                     href="/anfitriones"

@@ -1,7 +1,7 @@
 'use client';
 
 import Image from 'next/image';
-import { Heart, Star, ArrowRight } from 'lucide-react';
+import { Car, Heart, Star, ArrowRight } from 'lucide-react';
 import {
   type SortOption,
   type Vehicle,
@@ -184,14 +184,22 @@ export default function VehicleGrid({
                       aria-label={`Ver detalles de ${vehicle.title}`}
                       className="block w-full h-full relative focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-[#00B4D8]"
                     >
-                      <Image
-                        src={vehicle.imageUrl}
-                        alt={`${vehicle.title} ${vehicle.year} en ${vehicle.city}`}
-                        fill
-                        sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 33vw"
-                        referrerPolicy="no-referrer"
-                        className="object-cover group-hover:scale-[1.02] transition-transform duration-300"
-                      />
+                      {vehicle.imageUrl ? (
+                        <Image
+                          src={vehicle.imageUrl}
+                          alt={`${vehicle.title} ${vehicle.year} en ${vehicle.city}`}
+                          fill
+                          unoptimized
+                          sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 33vw"
+                          referrerPolicy="no-referrer"
+                          className="object-cover group-hover:scale-[1.02] transition-transform duration-300"
+                        />
+                      ) : (
+                        <div className="w-full h-full flex flex-col items-center justify-center gap-1.5 text-[#94A3B8]">
+                          <Car className="w-8 h-8" aria-hidden="true" />
+                          <span className="text-xs font-medium">Sin foto cargada</span>
+                        </div>
+                      )}
                     </button>
 
                     <button

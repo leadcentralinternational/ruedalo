@@ -1,4 +1,9 @@
-import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import {
+  DeleteObjectCommand,
+  GetObjectCommand,
+  PutObjectCommand,
+  S3Client,
+} from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 
 export function isR2Configured(): boolean {
@@ -26,6 +31,23 @@ function getR2Client() {
   });
 }
 
+function getBucketName(): string {
+  return process.env.R2_BUCKET_NAME ?? 'ruedalo-preview';
+}
+
+export function resolveR2PublicUrl(objectKey: string): string {
+  const cleanKey = objectKey.replace(/^\/+/, '');
+  const rawBase = process.env.NEXT_PUBLIC_R2_PUBLIC_URL?.trim().replace(/\/$/, '') ?? '';
+  if (
+    rawBase &&
+    (rawBase.startsWith('https://') || rawBase.startsWith('http://')) &&
+    !rawBase.includes('example.com')
+  ) {
+    return `${rawBase}/${cleanKey}`;
+  }
+  return `/api/storage/r2-image/${cleanKey}`;
+}
+
 /**
  * Genera una Presigned PUT URL para subir fotos públicas de vehículos
  * directamente desde el navegador/app móvil hacia Cloudflare R2.
@@ -35,10 +57,9 @@ export async function createR2PresignedPutUrl(params: {
   contentType: string;
   expiresInSeconds?: number;
 }) {
-  const bucket = process.env.R2_BUCKET_NAME ?? 'rentalo-vehicle-photos';
   const client = getR2Client();
   const command = new PutObjectCommand({
-    Bucket: bucket,
+    Bucket: getBucketName(),
     Key: params.objectKey,
     ContentType: params.contentType,
   });
@@ -47,10 +68,33 @@ export async function createR2PresignedPutUrl(params: {
     expiresIn: params.expiresInSeconds ?? 120,
   });
 
-  const publicBase = process.env.NEXT_PUBLIC_R2_PUBLIC_URL?.replace(/\/$/, '') ?? '';
   return {
     uploadUrl,
     objectKey: params.objectKey,
-    publicUrl: publicBase ? `${publicBase}/${params.objectKey}` : params.objectKey,
+    publicUrl: resolveR2PublicUrl(params.objectKey),
   };
+}
+
+/**
+ * Descarga un objeto almacenado en Cloudflare R2 para servirlo cacheado en Edge.
+ */
+export async function getR2Object(objectKey: string) {
+  const client = getR2Client();
+  const command = new GetObjectCommand({
+    Bucket: getBucketName(),
+    Key: objectKey,
+  });
+  return client.send(command);
+}
+
+/**
+ * Elimina un objeto de Cloudflare R2 (ej. al borrar una foto de vehículo).
+ */
+export async function deleteR2Object(objectKey: string) {
+  const client = getR2Client();
+  const command = new DeleteObjectCommand({
+    Bucket: getBucketName(),
+    Key: objectKey,
+  });
+  return client.send(command);
 }
