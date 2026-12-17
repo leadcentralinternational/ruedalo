@@ -58,6 +58,7 @@ export interface Database {
           is_suspended: boolean;
           outstanding_debt_usd: number;
           attribution_first_touch: Json | null;
+          payout_method_json: Json | null;
           created_at: string;
           updated_at: string;
         };
@@ -83,6 +84,7 @@ export interface Database {
           is_suspended?: boolean;
           outstanding_debt_usd?: number;
           attribution_first_touch?: Json | null;
+          payout_method_json?: Json | null;
           created_at?: string;
           updated_at?: string;
         };
