@@ -252,6 +252,7 @@ export default function AdminDashboardShell({ adminUser }: AdminDashboardShellPr
                 bookings={bookings}
                 kpis={kpis}
                 hostSharePercent={settings.hostSharePercent}
+                enabledPayments={settings.enabledPayments}
                 onMarkPayoutSettled={markPayoutSettled}
                 onUpdateDepositStatus={updateDepositStatus}
               />

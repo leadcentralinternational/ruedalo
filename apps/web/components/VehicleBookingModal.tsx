@@ -69,6 +69,7 @@ export default function VehicleBookingModal({
   const [dbMethods, setDbMethods] = useState<
     { id: string; name: string; fields_json: { label: string; value: string }[] }[]
   >([]);
+  const [enabledPaymentNames, setEnabledPaymentNames] = useState<string[]>(PAYMENT_METHODS);
   const [selectedMethodName, setSelectedMethodName] = useState<string>('Zelle');
   const [paymentReference, setPaymentReference] = useState('');
   const [paymentDate, setPaymentDate] = useState(
@@ -172,7 +173,10 @@ export default function VehicleBookingModal({
   };
 
   const selectedDbMethod = useMemo(
-    () => dbMethods.find((m) => m.name === selectedMethodName) ?? null,
+    () =>
+      dbMethods.find(
+        (m) => m.name.trim().toLowerCase() === selectedMethodName.trim().toLowerCase()
+      ) ?? null,
     [dbMethods, selectedMethodName]
   );
 
@@ -212,9 +216,14 @@ export default function VehicleBookingModal({
             .select('id, name, fields_json')
             .eq('is_active', true)
             .order('created_at', { ascending: true }),
+          supabase
+            .from('system_settings')
+            .select('value_json')
+            .eq('key', 'platform_settings')
+            .maybeSingle(),
         ])
       )
-      .then(([profRes, methodsRes]) => {
+      .then(([profRes, methodsRes, settingsRes]) => {
       if (!active) return;
       const clientProfile = profRes.data;
       setKycStatus(clientProfile?.kyc_status ?? 'not_submitted');
@@ -229,9 +238,19 @@ export default function VehicleBookingModal({
         fields_json: { label: string; value: string }[];
       }[];
       setDbMethods(methods);
-      if (methods.length > 0) {
-        setSelectedMethodName(methods[0].name);
-      }
+
+      const settingsObj = settingsRes.data?.value_json as
+        | { enabledPayments?: string[] }
+        | null
+        | undefined;
+      const configuredList =
+        Array.isArray(settingsObj?.enabledPayments) && settingsObj.enabledPayments.length > 0
+          ? settingsObj.enabledPayments
+          : PAYMENT_METHODS;
+      setEnabledPaymentNames(configuredList);
+      setSelectedMethodName((prev) =>
+        configuredList.includes(prev) ? prev : configuredList[0] ?? 'Zelle'
+      );
     });
     return () => {
       active = false;
@@ -827,10 +846,7 @@ export default function VehicleBookingModal({
                   </span>
                 </div>
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                  {(dbMethods.length > 0
-                    ? dbMethods.map((m) => m.name)
-                    : PAYMENT_METHODS
-                  ).map((methodName) => (
+                  {enabledPaymentNames.map((methodName) => (
                     <button
                       key={methodName}
                       type="button"
