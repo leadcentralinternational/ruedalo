@@ -166,7 +166,7 @@ export default function VehicleGrid({
             data-testid="vehicle-grid"
             className="mt-7 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-7"
           >
-            {vehicles.map((vehicle) => {
+            {vehicles.map((vehicle, idx) => {
               const isFavorite = favoriteIds.includes(vehicle.id);
               const tripEstimate = vehicle.dailyRate * safeDays;
 
@@ -177,7 +177,7 @@ export default function VehicleGrid({
                   className="group bg-white border border-[#E2E8F0] rounded-2xl overflow-hidden flex flex-col hover:border-[#2B4C7E]/45 hover:-translate-y-0.5 transition-all duration-200"
                 >
                   {/* 4:3 clean vehicle media */}
-                  <div className="relative aspect-[4/3] w-full bg-[#F8FAFC] overflow-hidden">
+                  <div className="relative aspect-[4/3] w-full bg-[#F1F5F9] overflow-hidden">
                     <button
                       type="button"
                       onClick={() => onSelectVehicle(vehicle)}
@@ -190,6 +190,7 @@ export default function VehicleGrid({
                           alt={`${vehicle.title} ${vehicle.year} en ${vehicle.city}`}
                           fill
                           unoptimized
+                          priority={idx < 3}
                           sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 33vw"
                           referrerPolicy="no-referrer"
                           className="object-cover group-hover:scale-[1.02] transition-transform duration-300"

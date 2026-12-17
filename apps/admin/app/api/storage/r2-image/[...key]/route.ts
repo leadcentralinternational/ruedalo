@@ -4,7 +4,7 @@ import { getR2Object, isR2Configured } from '@ruedalo/db';
 export const runtime = 'nodejs';
 
 export async function GET(
-  _request: Request,
+  request: Request,
   context: { params: Promise<{ key: string[] }> }
 ) {
   if (!isR2Configured()) {
@@ -31,12 +31,28 @@ export async function GET(
       return NextResponse.json({ ok: false, error: 'Imagen no encontrada.' }, { status: 404 });
     }
 
-    const bytes = await obj.Body.transformToByteArray();
-    return new NextResponse(Buffer.from(bytes), {
+    const ifNoneMatch = request.headers.get('if-none-match');
+    if (ifNoneMatch && obj.ETag && ifNoneMatch === obj.ETag) {
+      return new NextResponse(null, {
+        status: 304,
+        headers: {
+          ETag: obj.ETag,
+          'Cache-Control': 'public, max-age=31536000, s-maxage=31536000, immutable',
+          'CDN-Cache-Control': 'public, max-age=31536000, immutable',
+          'Vercel-CDN-Cache-Control': 'public, max-age=31536000, immutable',
+        },
+      });
+    }
+
+    const stream = obj.Body.transformToWebStream();
+    return new NextResponse(stream as BodyInit, {
       status: 200,
       headers: {
         'Content-Type': obj.ContentType || 'image/jpeg',
-        'Cache-Control': 'public, max-age=31536000, immutable',
+        ...(obj.ContentLength ? { 'Content-Length': String(obj.ContentLength) } : {}),
+        'Cache-Control': 'public, max-age=31536000, s-maxage=31536000, immutable',
+        'CDN-Cache-Control': 'public, max-age=31536000, immutable',
+        'Vercel-CDN-Cache-Control': 'public, max-age=31536000, immutable',
         ...(obj.ETag ? { ETag: obj.ETag } : {}),
       },
     });

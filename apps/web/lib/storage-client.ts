@@ -97,6 +97,54 @@ export async function uploadPrivateKyvDocument(params: {
 }
 
 /**
+ * Optimiza imágenes grandes antes de subirlas (máx. 1600px, calidad WebP/JPEG ~82%)
+ * para acelerar drásticamente tanto la carga como la descarga en el catálogo.
+ */
+async function compressImageForUpload(
+  file: File,
+  maxDimension = 1600,
+  quality = 0.82
+): Promise<File> {
+  if (
+    typeof window === 'undefined' ||
+    !file.type.startsWith('image/') ||
+    file.size < 220 * 1024
+  ) {
+    return file;
+  }
+
+  try {
+    const bitmap = await createImageBitmap(file);
+    const scale = Math.min(1, maxDimension / Math.max(bitmap.width, bitmap.height));
+    const width = Math.max(1, Math.round(bitmap.width * scale));
+    const height = Math.max(1, Math.round(bitmap.height * scale));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      bitmap.close();
+      return file;
+    }
+    ctx.drawImage(bitmap, 0, 0, width, height);
+    bitmap.close();
+
+    const targetType = file.type === 'image/png' ? 'image/webp' : 'image/jpeg';
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, targetType, quality)
+    );
+    if (!blob || blob.size >= file.size) return file;
+
+    const ext = targetType === 'image/webp' ? '.webp' : '.jpg';
+    const baseName = file.name.replace(/\.[^.]+$/, '');
+    return new File([blob], `${baseName}${ext}`, { type: targetType });
+  } catch {
+    return file;
+  }
+}
+
+/**
  * Sube el comprobante de pago directamente al bucket privado payment-receipts.
  */
 export async function uploadPaymentReceipt(params: {
@@ -105,15 +153,16 @@ export async function uploadPaymentReceipt(params: {
   file: File;
 }): Promise<{ storagePath: string }> {
   const supabase = createBrowserSupabaseClient();
-  const safeName = params.file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
+  const optimizedFile = await compressImageForUpload(params.file, 1600, 0.84);
+  const safeName = optimizedFile.name.replace(/[^a-zA-Z0-9._-]/g, '_');
   const storagePath = `${params.userId}/${params.bookingCode}-${Date.now()}-${safeName}`;
 
   const { error } = await supabase.storage
     .from(SUPABASE_PRIVATE_BUCKETS.PAYMENT_RECEIPTS)
-    .upload(storagePath, params.file, {
+    .upload(storagePath, optimizedFile, {
       cacheControl: '3600',
       upsert: false,
-      contentType: params.file.type || 'image/jpeg',
+      contentType: optimizedFile.type || 'image/jpeg',
     });
 
   if (error) {
@@ -159,12 +208,14 @@ export async function uploadVehiclePhotoToR2(params: {
   vehicleId: string;
   file: File;
 }): Promise<{ objectKey: string; publicUrl: string }> {
+  const optimizedFile = await compressImageForUpload(params.file, 1600, 0.82);
+
   const presignRes = await fetch('/api/storage/r2-presign', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      fileName: params.file.name,
-      contentType: params.file.type || 'image/jpeg',
+      fileName: optimizedFile.name,
+      contentType: optimizedFile.type || 'image/jpeg',
       vehicleId: params.vehicleId,
     }),
   });
@@ -183,8 +234,8 @@ export async function uploadVehiclePhotoToR2(params: {
 
   const putRes = await fetch(presignData.uploadUrl, {
     method: 'PUT',
-    headers: { 'Content-Type': params.file.type || 'image/jpeg' },
-    body: params.file,
+    headers: { 'Content-Type': optimizedFile.type || 'image/jpeg' },
+    body: optimizedFile,
   });
 
   if (!putRes.ok) {

@@ -1,8 +1,7 @@
 'use client';
 
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import Link from 'next/link';
-import Image from 'next/image';
 import { getLocalTodayIso } from '@ruedalo/types';
 import {
   X,
@@ -16,10 +15,16 @@ import {
   Gauge,
   ChevronLeft,
   ChevronRight,
+  ZoomIn,
+  Copy,
+  Upload,
+  CreditCard,
+  Trash2,
 } from 'lucide-react';
 import { createBrowserSupabaseClient } from '@ruedalo/db';
 import { uploadPaymentReceipt } from '@/lib/storage-client';
 import { useAuthStore } from '@/lib/use-auth-store';
+import ImageLightbox, { type LightboxImageItem } from '@/components/ImageLightbox';
 import {
   PROTECTION_PLANS,
   calculateTripDays,
@@ -70,10 +75,17 @@ export default function VehicleBookingModal({
     () => getLocalTodayIso()
   );
   const [receiptFile, setReceiptFile] = useState<File | null>(null);
+  const [receiptPreviewUrl, setReceiptPreviewUrl] = useState<string | null>(null);
   const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [photoIdx, setPhotoIdx] = useState(0);
+  const [photoLoadedMap, setPhotoLoadedMap] = useState<Record<string, boolean>>({});
+  const [lightboxItems, setLightboxItems] = useState<LightboxImageItem[] | null>(null);
+  const [lightboxInitialIdx, setLightboxInitialIdx] = useState(0);
+  const [showPaymentDetailsModal, setShowPaymentDetailsModal] = useState(false);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const dischargeSectionRef = useRef<HTMLDivElement | null>(null);
 
   const gallery = useMemo(() => {
     if (vehicle.images && vehicle.images.length > 0) return vehicle.images;
@@ -83,6 +95,33 @@ export default function VehicleBookingModal({
   useEffect(() => {
     setPhotoIdx(0);
   }, [vehicle.id]);
+
+  // Preload all gallery photos in background so slide transitions and zoom are instant
+  useEffect(() => {
+    if (typeof window === 'undefined' || gallery.length === 0) return;
+    gallery.forEach((src) => {
+      const img = new window.Image();
+      img.decoding = 'async';
+      img.onload = () => {
+        setPhotoLoadedMap((prev) => (prev[src] ? prev : { ...prev, [src]: true }));
+      };
+      img.src = src;
+    });
+  }, [gallery]);
+
+  // Manage local object URL for payment receipt preview
+  useEffect(() => {
+    if (!receiptFile) {
+      setReceiptPreviewUrl(null);
+      return;
+    }
+    const url = URL.createObjectURL(receiptFile);
+    setReceiptPreviewUrl(url);
+    return () => {
+      URL.revokeObjectURL(url);
+    };
+  }, [receiptFile]);
+
   const [driverName, setDriverName] = useState('');
   const [driverEmail, setDriverEmail] = useState('');
   const [driverPhone, setDriverPhone] = useState('');
@@ -93,11 +132,61 @@ export default function VehicleBookingModal({
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key !== 'Escape') return;
+      if (lightboxItems) return; // ImageLightbox handles its own Escape
+      if (showPaymentDetailsModal) {
+        setShowPaymentDetailsModal(false);
+        return;
+      }
+      onClose();
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [onClose]);
+  }, [onClose, lightboxItems, showPaymentDetailsModal]);
+
+  const copyToClipboard = async (key: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedKey(key);
+      window.setTimeout(() => {
+        setCopiedKey((curr) => (curr === key ? null : curr));
+      }, 2000);
+    } catch {
+      // Fallback for non-HTTPS or restricted clipboard
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand('copy');
+        setCopiedKey(key);
+        window.setTimeout(() => {
+          setCopiedKey((curr) => (curr === key ? null : curr));
+        }, 2000);
+      } finally {
+        document.body.removeChild(ta);
+      }
+    }
+  };
+
+  const selectedDbMethod = useMemo(
+    () => dbMethods.find((m) => m.name === selectedMethodName) ?? null,
+    [dbMethods, selectedMethodName]
+  );
+
+  const openGalleryLightbox = (startIndex: number) => {
+    if (gallery.length === 0) return;
+    setLightboxInitialIdx(startIndex);
+    setLightboxItems(
+      gallery.map((src, i) => ({
+        src,
+        alt: `${vehicle.title} - foto ${i + 1}`,
+        caption: `${vehicle.title} · Foto ${i + 1} de ${gallery.length}`,
+      }))
+    );
+  };
 
   useEffect(() => {
     if (!user?.id) {
@@ -447,47 +536,110 @@ export default function VehicleBookingModal({
         ) : (
           <div className="p-6 grid grid-cols-1 lg:grid-cols-12 gap-8">
             {/* Left column: Vehicle overview & host details */}
-            <div className="lg:col-span-6 space-y-6 lg:sticky lg:top-20 lg:self-start">
-              <div className="relative aspect-[4/3] w-full overflow-hidden rounded-xl border border-[#E2E8F0] bg-[#F8FAFC]">
-                {gallery[photoIdx] ? (
-                  <Image
-                    src={gallery[photoIdx]}
-                    alt={`${vehicle.title} - foto ${photoIdx + 1}`}
-                    fill
-                    unoptimized
-                    sizes="(max-width: 1024px) 100vw, 450px"
-                    referrerPolicy="no-referrer"
-                    className="object-cover"
-                  />
-                ) : (
-                  <div className="w-full h-full flex items-center justify-center text-xs text-[#94A3B8]">
-                    Sin fotos registradas
-                  </div>
-                )}
+            <div className="lg:col-span-6 space-y-5 lg:sticky lg:top-20 lg:self-start">
+              <div className="space-y-2.5">
+                <div
+                  onClick={() => openGalleryLightbox(photoIdx)}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      openGalleryLightbox(photoIdx);
+                    }
+                  }}
+                  aria-label="Abrir imagen en tamaño real con zoom"
+                  className="group relative aspect-[4/3] w-full overflow-hidden rounded-xl border border-[#E2E8F0] bg-[#F1F5F9] cursor-zoom-in"
+                >
+                  {gallery[photoIdx] ? (
+                    <>
+                      {!photoLoadedMap[gallery[photoIdx]] && (
+                        <div className="absolute inset-0 animate-pulse bg-gradient-to-r from-[#E2E8F0] via-[#F1F5F9] to-[#E2E8F0]" />
+                      )}
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={gallery[photoIdx]}
+                        alt={`${vehicle.title} - foto ${photoIdx + 1}`}
+                        decoding="async"
+                        fetchPriority="high"
+                        referrerPolicy="no-referrer"
+                        onLoad={() =>
+                          setPhotoLoadedMap((prev) => ({
+                            ...prev,
+                            [gallery[photoIdx]]: true,
+                          }))
+                        }
+                        className={`w-full h-full object-cover transition-opacity duration-200 ${
+                          photoLoadedMap[gallery[photoIdx]] ? 'opacity-100' : 'opacity-0'
+                        }`}
+                      />
+                      <span className="absolute bottom-3 left-3 px-2.5 py-1 rounded-full bg-black/60 group-hover:bg-black/80 text-white text-[11px] font-semibold inline-flex items-center gap-1.5 transition-colors shadow-sm">
+                        <ZoomIn className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Ampliar / Zoom</span>
+                      </span>
+                    </>
+                  ) : (
+                    <div className="w-full h-full flex items-center justify-center text-xs text-[#94A3B8]">
+                      Sin fotos registradas
+                    </div>
+                  )}
+                  {gallery.length > 1 && (
+                    <>
+                      <button
+                        type="button"
+                        aria-label="Imagen anterior"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setPhotoIdx((prev) => (prev - 1 + gallery.length) % gallery.length);
+                        }}
+                        className="absolute left-3 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-black/45 hover:bg-black/70 text-white flex items-center justify-center transition-colors shadow-md"
+                      >
+                        <ChevronLeft className="w-5 h-5 text-white" aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="Siguiente imagen"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setPhotoIdx((prev) => (prev + 1) % gallery.length);
+                        }}
+                        className="absolute right-3 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-black/45 hover:bg-black/70 text-white flex items-center justify-center transition-colors shadow-md"
+                      >
+                        <ChevronRight className="w-5 h-5 text-white" aria-hidden="true" />
+                      </button>
+                      <span className="absolute bottom-3 right-3 px-2.5 py-0.5 rounded-full bg-black/60 text-white text-[11px] font-semibold tabular-nums">
+                        {photoIdx + 1} / {gallery.length}
+                      </span>
+                    </>
+                  )}
+                </div>
+
                 {gallery.length > 1 && (
-                  <>
-                    <button
-                      type="button"
-                      aria-label="Imagen anterior"
-                      onClick={() =>
-                        setPhotoIdx((prev) => (prev - 1 + gallery.length) % gallery.length)
-                      }
-                      className="absolute left-3 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-black/45 hover:bg-black/65 text-white flex items-center justify-center transition-colors shadow-md"
-                    >
-                      <ChevronLeft className="w-5 h-5 text-white" aria-hidden="true" />
-                    </button>
-                    <button
-                      type="button"
-                      aria-label="Siguiente imagen"
-                      onClick={() => setPhotoIdx((prev) => (prev + 1) % gallery.length)}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-black/45 hover:bg-black/65 text-white flex items-center justify-center transition-colors shadow-md"
-                    >
-                      <ChevronRight className="w-5 h-5 text-white" aria-hidden="true" />
-                    </button>
-                    <span className="absolute bottom-3 right-3 px-2.5 py-0.5 rounded-full bg-black/55 text-white text-[11px] font-semibold tabular-nums">
-                      {photoIdx + 1} / {gallery.length}
-                    </span>
-                  </>
+                  <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                    {gallery.map((src, i) => (
+                      <button
+                        key={`${src}-${i}`}
+                        type="button"
+                        onClick={() => setPhotoIdx(i)}
+                        aria-label={`Ver foto ${i + 1}`}
+                        className={`relative w-16 h-12 rounded-lg overflow-hidden border-2 shrink-0 bg-[#F1F5F9] transition-all ${
+                          i === photoIdx
+                            ? 'border-[#00B4D8] ring-1 ring-[#00B4D8]/40'
+                            : 'border-[#E2E8F0] opacity-70 hover:opacity-100'
+                        }`}
+                      >
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={src}
+                          alt={`Miniatura ${i + 1}`}
+                          loading="lazy"
+                          decoding="async"
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover"
+                        />
+                      </button>
+                    ))}
+                  </div>
                 )}
               </div>
 
@@ -664,11 +816,16 @@ export default function VehicleBookingModal({
                 </div>
               </fieldset>
 
-              {/* Payment method (Dynamic from Admin + Assisted Gateway) */}
+              {/* Payment method (Dynamic from Admin + Modal with copyable details) */}
               <div className="space-y-3">
-                <span className="block text-xs font-semibold text-[#0F1E36]">
-                  Método de pago bajo custodia
-                </span>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="block text-xs font-semibold text-[#0F1E36]">
+                    Método de pago bajo custodia
+                  </span>
+                  <span className="text-[11px] text-[#64748B]">
+                    Haz clic para ver y copiar datos
+                  </span>
+                </div>
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                   {(dbMethods.length > 0
                     ? dbMethods.map((m) => m.name)
@@ -683,11 +840,12 @@ export default function VehicleBookingModal({
                         if (PAYMENT_METHODS.includes(methodName as PaymentMethod)) {
                           setPaymentMethod(methodName as PaymentMethod);
                         }
+                        setShowPaymentDetailsModal(true);
                       }}
-                      className={`min-h-[40px] px-2.5 py-2 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap ${
+                      className={`min-h-[42px] px-2.5 py-2 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap ${
                         selectedMethodName === methodName
-                          ? 'bg-[#0F1E36] text-white border-[#0F1E36]'
-                          : 'bg-white text-[#64748B] border-[#CBD5E1] hover:text-[#0F1E36]'
+                          ? 'bg-[#0F1E36] text-white border-[#0F1E36] shadow-sm'
+                          : 'bg-white text-[#475569] border-[#CBD5E1] hover:border-[#0F1E36] hover:text-[#0F1E36]'
                       }`}
                     >
                       {methodName}
@@ -695,21 +853,29 @@ export default function VehicleBookingModal({
                   ))}
                 </div>
 
-                {dbMethods.find((m) => m.name === selectedMethodName) && (
-                  <div className="rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] p-3.5 space-y-1 text-xs">
-                    <p className="font-semibold text-[#0F1E36]">
-                      Datos para transferir ({selectedMethodName}):
+                <div className="rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] p-3.5 flex flex-wrap items-center justify-between gap-3">
+                  <div className="min-w-0 text-xs">
+                    <p className="font-semibold text-[#0F1E36] flex items-center gap-1.5">
+                      <CreditCard className="w-3.5 h-3.5 text-[#0086A8] shrink-0" aria-hidden="true" />
+                      <span>Seleccionado: {selectedMethodName}</span>
                     </p>
-                    {dbMethods
-                      .find((m) => m.name === selectedMethodName)!
-                      .fields_json.map((f, idx) => (
-                        <p key={idx} className="text-[#64748B]">
-                          <span className="font-semibold text-[#0F1E36]">{f.label}:</span>{' '}
-                          {f.value}
-                        </p>
-                      ))}
+                    <p className="text-[#64748B] mt-0.5 tabular-nums">
+                      Monto a transferir:{' '}
+                      <strong className="text-[#0F1E36]">${pricing.totalDueNow} USD</strong>
+                      {selectedDbMethod?.fields_json?.length
+                        ? ` · ${selectedDbMethod.fields_json.length} dato(s) disponibles`
+                        : ''}
+                    </p>
                   </div>
-                )}
+                  <button
+                    type="button"
+                    onClick={() => setShowPaymentDetailsModal(true)}
+                    className="min-h-[36px] px-3 py-1.5 rounded-lg bg-white border border-[#0F1E36] text-[#0F1E36] hover:bg-[#0F1E36] hover:text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors shrink-0"
+                  >
+                    <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Ver y copiar datos de pago</span>
+                  </button>
+                </div>
 
                 <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
                   <strong>Aviso importante:</strong> El pago no se valida inmediatamente.
@@ -719,7 +885,11 @@ export default function VehicleBookingModal({
               </div>
 
               {/* Payment discharge fields */}
-              <div className="space-y-3 pt-2 border-t border-[#E2E8F0]">
+              <div
+                ref={dischargeSectionRef}
+                id="payment-discharge-section"
+                className="space-y-3 pt-2 border-t border-[#E2E8F0]"
+              >
                 <h3 className="text-xs font-semibold text-[#0F1E36]">
                   Descargo de pago y comprobante
                 </h3>
@@ -767,21 +937,108 @@ export default function VehicleBookingModal({
                   </div>
                 </div>
                 <div>
-                  <label
-                    htmlFor="pay-receipt"
-                    className="block text-xs text-[#64748B]"
-                  >
-                    Comprobante de pago (imagen)
-                  </label>
+                  <span className="block text-xs font-medium text-[#0F1E36] mb-1.5">
+                    Comprobante de pago (imagen obligatoria)
+                  </span>
                   <input
                     id="pay-receipt"
                     type="file"
                     accept="image/*"
-                    onChange={(e) => setReceiptFile(e.target.files?.[0] ?? null)}
-                    className="mt-1 block w-full text-xs text-[#0F1E36]"
+                    onChange={(e) => {
+                      const selected = e.target.files?.[0] ?? null;
+                      setReceiptFile(selected);
+                      if (selected) {
+                        setErrors((prev) => {
+                          if (!prev.receiptFile) return prev;
+                          const next = { ...prev };
+                          delete next.receiptFile;
+                          return next;
+                        });
+                      }
+                    }}
+                    className="sr-only"
                   />
+
+                  {!receiptFile ? (
+                    <label
+                      htmlFor="pay-receipt"
+                      className={`flex flex-col sm:flex-row items-center justify-center sm:justify-start gap-3.5 w-full rounded-xl border-2 border-dashed px-4 py-4 cursor-pointer transition-colors ${
+                        errors.receiptFile
+                          ? 'border-red-400 bg-red-50/70 hover:bg-red-50'
+                          : 'border-[#00B4D8] bg-[#F0FDFA] hover:bg-[#E0F9FA]'
+                      }`}
+                    >
+                      <div className="w-11 h-11 rounded-xl bg-[#00B4D8] text-[#0F1E36] flex items-center justify-center shrink-0 shadow-sm">
+                        <Upload className="w-5 h-5" aria-hidden="true" />
+                      </div>
+                      <div className="text-center sm:text-left">
+                        <p className="text-sm font-semibold text-[#0F1E36]">
+                          Adjuntar imagen del comprobante de pago
+                        </p>
+                        <p className="text-xs text-[#475569] mt-0.5">
+                          Haz clic aquí para cargar captura o foto (JPG, PNG o WebP)
+                        </p>
+                      </div>
+                    </label>
+                  ) : (
+                    <div className="rounded-xl border border-[#00B4D8]/60 bg-[#F0FDFA] p-3 flex items-center gap-3">
+                      {receiptPreviewUrl && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setLightboxInitialIdx(0);
+                            setLightboxItems([
+                              {
+                                src: receiptPreviewUrl,
+                                alt: receiptFile.name,
+                                caption: `Comprobante: ${receiptFile.name}`,
+                              },
+                            ]);
+                          }}
+                          className="relative w-16 h-16 rounded-lg overflow-hidden border border-[#CBD5E1] bg-white shrink-0 group cursor-zoom-in"
+                          title="Ampliar comprobante"
+                        >
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={receiptPreviewUrl}
+                            alt="Vista previa del comprobante"
+                            className="w-full h-full object-cover"
+                          />
+                          <span className="absolute inset-0 bg-black/0 group-hover:bg-black/35 flex items-center justify-center transition-colors">
+                            <ZoomIn className="w-4 h-4 text-white opacity-0 group-hover:opacity-100" aria-hidden="true" />
+                          </span>
+                        </button>
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs font-semibold text-[#0F1E36] truncate">
+                          {receiptFile.name}
+                        </p>
+                        <p className="text-[11px] text-[#0086A8] mt-0.5 tabular-nums">
+                          Comprobante adjunto · {(receiptFile.size / 1024).toFixed(0)} KB
+                        </p>
+                        <div className="mt-2 flex flex-wrap items-center gap-2">
+                          <label
+                            htmlFor="pay-receipt"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white border border-[#CBD5E1] hover:border-[#0F1E36] text-[11px] font-semibold text-[#0F1E36] cursor-pointer transition-colors"
+                          >
+                            <Upload className="w-3 h-3" aria-hidden="true" />
+                            <span>Cambiar imagen</span>
+                          </label>
+                          <button
+                            type="button"
+                            onClick={() => setReceiptFile(null)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white border border-red-200 hover:bg-red-50 text-[11px] font-semibold text-red-700 transition-colors"
+                          >
+                            <Trash2 className="w-3 h-3" aria-hidden="true" />
+                            <span>Quitar</span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
                   {errors.receiptFile && (
-                    <p role="alert" className="mt-1 text-xs text-red-700">
+                    <p role="alert" className="mt-1.5 text-xs text-red-700 font-medium">
                       {errors.receiptFile}
                     </p>
                   )}
@@ -957,6 +1214,207 @@ export default function VehicleBookingModal({
           </div>
         )}
       </div>
+
+      {/* Pop-up Modal: Payment Method Copyable Instructions */}
+      {showPaymentDetailsModal && (
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-[#0F1E36]/60 backdrop-blur-[2px] p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowPaymentDetailsModal(false);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="payment-details-modal-title"
+            className="w-full max-w-md rounded-2xl bg-white border border-[#E2E8F0] shadow-2xl overflow-hidden"
+          >
+            <div className="px-5 py-4 bg-[#0F1E36] text-white flex items-center justify-between gap-3">
+              <div>
+                <p className="text-[11px] uppercase tracking-wider text-[#00B4D8] font-semibold">
+                  Datos para realizar tu pago
+                </p>
+                <h3
+                  id="payment-details-modal-title"
+                  className="font-display text-lg font-bold"
+                >
+                  {selectedMethodName}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowPaymentDetailsModal(false)}
+                aria-label="Cerrar datos de pago"
+                className="w-9 h-9 rounded-lg bg-white/10 hover:bg-white/20 flex items-center justify-center transition-colors"
+              >
+                <X className="w-5 h-5" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4">
+              {/* Exact amount card */}
+              <div className="rounded-xl border border-[#00B4D8]/40 bg-[#F0FDFA] p-3.5 flex items-center justify-between gap-3">
+                <div>
+                  <p className="text-[11px] font-semibold text-[#0086A8] uppercase tracking-wide">
+                    Monto exacto a transferir
+                  </p>
+                  <p className="font-display text-2xl font-bold text-[#0F1E36] tabular-nums">
+                    ${pricing.totalDueNow} USD
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void copyToClipboard('amount', String(pricing.totalDueNow))}
+                  className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors shrink-0 ${
+                    copiedKey === 'amount'
+                      ? 'bg-emerald-600 text-white'
+                      : 'bg-white border border-[#CBD5E1] text-[#0F1E36] hover:border-[#0F1E36]'
+                  }`}
+                >
+                  {copiedKey === 'amount' ? (
+                    <>
+                      <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Copiado</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Copiar monto</span>
+                    </>
+                  )}
+                </button>
+              </div>
+
+              {/* Dynamic fields from Admin Finanzas -> Métodos de pago */}
+              {selectedDbMethod && selectedDbMethod.fields_json.length > 0 ? (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs font-semibold text-[#0F1E36]">
+                      Cuenta receptora RUEDALO
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const allText = [
+                          `Método: ${selectedMethodName}`,
+                          `Monto: $${pricing.totalDueNow} USD`,
+                          ...selectedDbMethod.fields_json.map(
+                            (f) => `${f.label}: ${f.value}`
+                          ),
+                        ].join('\n');
+                        void copyToClipboard('all-fields', allText);
+                      }}
+                      className="text-[11px] font-semibold text-[#0086A8] hover:text-[#0F1E36] inline-flex items-center gap-1"
+                    >
+                      {copiedKey === 'all-fields' ? (
+                        <>
+                          <Check className="w-3 h-3 text-emerald-600" aria-hidden="true" />
+                          <span className="text-emerald-700">¡Todos copiados!</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3 h-3" aria-hidden="true" />
+                          <span>Copiar todo</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                  <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
+                    {selectedDbMethod.fields_json.map((field, idx) => {
+                      const fieldKey = `field-${idx}`;
+                      const isCopied = copiedKey === fieldKey;
+                      return (
+                        <div
+                          key={fieldKey}
+                          className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 py-2.5 flex items-center justify-between gap-3"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-[11px] text-[#64748B] font-medium">
+                              {field.label}
+                            </p>
+                            <p className="text-sm font-semibold text-[#0F1E36] break-all select-all">
+                              {field.value}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => void copyToClipboard(fieldKey, field.value)}
+                            className={`min-h-[34px] px-2.5 py-1 rounded-lg text-xs font-semibold inline-flex items-center gap-1 transition-colors shrink-0 ${
+                              isCopied
+                                ? 'bg-emerald-600 text-white'
+                                : 'bg-white border border-[#CBD5E1] text-[#0F1E36] hover:border-[#0F1E36]'
+                            }`}
+                          >
+                            {isCopied ? (
+                              <>
+                                <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                                <span>Copiado</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                                <span>Copiar</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : (
+                <div className="rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-800 leading-relaxed">
+                  Aún no hay datos bancarios específicos cargados para{' '}
+                  <strong>{selectedMethodName}</strong> desde el panel administrativo
+                  (Finanzas → Métodos de pago). Puedes cerrar esta ventana para continuar o
+                  elegir otro método activo.
+                </div>
+              )}
+
+              <div className="rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] px-3 py-2 text-[11px] text-[#64748B] leading-relaxed">
+                Una vez realizada la transferencia, cierra esta ventana para ingresar tu{' '}
+                <strong className="text-[#0F1E36]">número de referencia</strong> y adjuntar la{' '}
+                <strong className="text-[#0F1E36]">imagen del comprobante</strong>. La validación
+                toma un máximo de 6 horas hábiles.
+              </div>
+
+              <div className="flex flex-col sm:flex-row gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setShowPaymentDetailsModal(false)}
+                  className="sm:w-auto min-h-[42px] px-4 py-2 rounded-xl border border-[#CBD5E1] text-xs font-semibold text-[#475569] hover:bg-[#F8FAFC] transition-colors"
+                >
+                  Cerrar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowPaymentDetailsModal(false);
+                    window.setTimeout(() => {
+                      dischargeSectionRef.current?.scrollIntoView({
+                        behavior: 'smooth',
+                        block: 'center',
+                      });
+                    }, 80);
+                  }}
+                  className="flex-1 min-h-[42px] px-4 py-2 rounded-xl bg-[#00B4D8] hover:bg-[#00A2C4] text-[#0F1E36] text-xs font-semibold transition-colors"
+                >
+                  Ya realicé el pago · Cargar comprobante →
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Full-size Zoomable Image Lightbox */}
+      {lightboxItems && (
+        <ImageLightbox
+          images={lightboxItems}
+          initialIndex={lightboxInitialIdx}
+          onClose={() => setLightboxItems(null)}
+        />
+      )}
     </div>
   );
 }

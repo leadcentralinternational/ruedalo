@@ -1,9 +1,22 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { Phone, MessageSquare, Send, ShieldCheck, CheckCircle2 } from 'lucide-react';
+import {
+  Phone,
+  MessageSquare,
+  Send,
+  ShieldCheck,
+  CheckCircle2,
+  Gauge,
+  Fuel,
+  FileText,
+  ZoomIn,
+  Camera,
+  Clock,
+} from 'lucide-react';
 import { createBrowserSupabaseClient } from '@ruedalo/db';
 import CameraCaptureInput from '@/components/CameraCaptureInput';
+import ImageLightbox, { type LightboxImageItem } from '@/components/ImageLightbox';
 import { useNotifications } from '@/components/NotificationsProvider';
 
 interface DbBookingRow {
@@ -48,6 +61,240 @@ const REQUIRED_ANGLES = [
   { key: 'trunk', label: 'Baúl / maletero' },
 ] as const;
 
+const ANGLE_LABEL_MAP: Record<string, string> = {
+  dashboard_fuel: 'Tablero encendido (combustible)',
+  bodywork: 'Carrocería exterior',
+  interior: 'Interior y asientos',
+  trunk: 'Baúl / maletero',
+};
+
+function InspectionEvidenceCard({
+  title,
+  inspection,
+  previousInspection,
+  onOpenLightbox,
+}: {
+  title: string;
+  inspection: InspectionRow;
+  previousInspection?: InspectionRow | null;
+  onOpenLightbox: (images: LightboxImageItem[], initialIndex: number) => void;
+}) {
+  const [signedUrls, setSignedUrls] = useState<Record<string, string>>({});
+  const [loadingPhotos, setLoadingPhotos] = useState(true);
+
+  const photosList = Array.isArray(inspection.photos_json) ? inspection.photos_json : [];
+  const pathsKey = photosList.map((p) => p.storage_path).join('|');
+
+  useEffect(() => {
+    let active = true;
+    const paths = photosList.map((p) => p.storage_path).filter(Boolean);
+    if (paths.length === 0) {
+      setLoadingPhotos(false);
+      return;
+    }
+
+    setLoadingPhotos(true);
+    const supabase = createBrowserSupabaseClient();
+    void supabase.storage
+      .from('trip-inspections')
+      .createSignedUrls(paths, 3600)
+      .then(({ data }) => {
+        if (!active) return;
+        const map: Record<string, string> = {};
+        for (const item of data ?? []) {
+          if (item.path && item.signedUrl) {
+            map[item.path] = item.signedUrl;
+          }
+        }
+        setSignedUrls(map);
+        setLoadingPhotos(false);
+      })
+      .catch(() => {
+        if (active) setLoadingPhotos(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [inspection.id, pathsKey]);
+
+  const kmDelta =
+    previousInspection != null
+      ? inspection.odometer_km - previousInspection.odometer_km
+      : null;
+
+  const lightboxGallery: LightboxImageItem[] = photosList
+    .filter((p) => Boolean(signedUrls[p.storage_path]))
+    .map((p) => ({
+      src: signedUrls[p.storage_path],
+      alt: ANGLE_LABEL_MAP[p.angle] ?? p.angle,
+      caption: `${title} · ${ANGLE_LABEL_MAP[p.angle] ?? p.angle}`,
+    }));
+
+  const fuelEighths = Math.max(0, Math.min(8, Number(inspection.fuel_level_eighths) || 0));
+
+  return (
+    <div className="rounded-xl border border-[#CBD5E1] bg-white p-4 space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-[#E2E8F0]">
+        <p className="text-xs font-bold text-[#0F1E36]">{title}</p>
+        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+          <span
+            className={`px-2 py-0.5 rounded-full font-semibold ${
+              inspection.confirmed_by_host_at
+                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                : 'bg-amber-50 text-amber-800 border border-amber-200'
+            }`}
+          >
+            Anfitrión: {inspection.confirmed_by_host_at ? 'Confirmado' : 'Pendiente'}
+          </span>
+          <span
+            className={`px-2 py-0.5 rounded-full font-semibold ${
+              inspection.confirmed_by_guest_at
+                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                : 'bg-amber-50 text-amber-800 border border-amber-200'
+            }`}
+          >
+            Conductor: {inspection.confirmed_by_guest_at ? 'Confirmado' : 'Pendiente'}
+          </span>
+        </div>
+      </div>
+
+      {/* Telemetry metrics */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] p-3">
+          <div className="flex items-center gap-1.5 text-[11px] font-medium text-[#64748B]">
+            <Gauge className="w-3.5 h-3.5 text-[#2B4C7E]" aria-hidden="true" />
+            <span>Odómetro registrado</span>
+          </div>
+          <p className="mt-1 text-base font-bold text-[#0F1E36] tabular-nums">
+            {inspection.odometer_km.toLocaleString('es-VE')} km
+          </p>
+          {kmDelta !== null && (
+            <p className="mt-0.5 text-[11px] font-medium text-[#0086A8] tabular-nums">
+              {kmDelta >= 0
+                ? `+${kmDelta.toLocaleString('es-VE')} km recorridos en este viaje`
+                : `Diferencia vs entrega: ${kmDelta.toLocaleString('es-VE')} km`}
+            </p>
+          )}
+        </div>
+
+        <div className="rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] p-3">
+          <div className="flex items-center justify-between gap-2 text-[11px] font-medium text-[#64748B]">
+            <span className="inline-flex items-center gap-1.5">
+              <Fuel className="w-3.5 h-3.5 text-[#2B4C7E]" aria-hidden="true" />
+              <span>Nivel de combustible</span>
+            </span>
+            <span className="font-bold text-[#0F1E36] tabular-nums">
+              {fuelEighths}/8 {fuelEighths === 8 ? '(Full)' : ''}
+            </span>
+          </div>
+          <div className="mt-2 grid grid-cols-8 gap-1" aria-hidden="true">
+            {Array.from({ length: 8 }).map((_, idx) => (
+              <div
+                key={idx}
+                className={`h-2.5 rounded-sm ${
+                  idx < fuelEighths ? 'bg-[#00B4D8]' : 'bg-[#E2E8F0]'
+                }`}
+              />
+            ))}
+          </div>
+          {previousInspection != null &&
+            previousInspection.fuel_level_eighths !== inspection.fuel_level_eighths && (
+              <p className="mt-1 text-[11px] text-amber-700 font-medium">
+                Entrega inicial: {previousInspection.fuel_level_eighths}/8
+              </p>
+            )}
+        </div>
+      </div>
+
+      {/* Observations / notes */}
+      <div className="rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] p-3 text-xs">
+        <p className="flex items-center gap-1.5 text-[11px] font-semibold text-[#64748B]">
+          <FileText className="w-3.5 h-3.5 text-[#2B4C7E]" aria-hidden="true" />
+          <span>Observaciones registradas</span>
+        </p>
+        <p className="mt-1 text-[#0F1E36] leading-relaxed">
+          {inspection.notes && inspection.notes.trim().length > 0
+            ? inspection.notes
+            : 'Sin observaciones adicionales registradas.'}
+        </p>
+      </div>
+
+      {/* Captured camera evidence photos */}
+      <div className="space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <p className="text-[11px] font-semibold text-[#0F1E36] inline-flex items-center gap-1.5">
+            <Camera className="w-3.5 h-3.5 text-[#0086A8]" aria-hidden="true" />
+            <span>Evidencia fotográfica capturada en vivo ({photosList.length})</span>
+          </p>
+          <span className="text-[11px] text-[#64748B]">
+            Haz clic en cualquier foto para ampliar con zoom
+          </span>
+        </div>
+
+        {loadingPhotos ? (
+          <div className="grid grid-cols-2 gap-2.5">
+            {Array.from({ length: Math.max(4, photosList.length) }).map((_, idx) => (
+              <div
+                key={idx}
+                className="aspect-[4/3] rounded-lg bg-[#E2E8F0] animate-pulse"
+              />
+            ))}
+          </div>
+        ) : photosList.length === 0 ? (
+          <p className="text-xs text-[#64748B]">No se registraron fotografías.</p>
+        ) : (
+          <div className="grid grid-cols-2 gap-2.5">
+            {photosList.map((photo) => {
+              const url = signedUrls[photo.storage_path];
+              const label = ANGLE_LABEL_MAP[photo.angle] ?? photo.angle;
+              const galleryIdx = lightboxGallery.findIndex((item) => item.src === url);
+              return (
+                <div
+                  key={`${photo.angle}-${photo.storage_path}`}
+                  className="rounded-lg border border-[#E2E8F0] overflow-hidden bg-[#F8FAFC]"
+                >
+                  {url ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onOpenLightbox(lightboxGallery, galleryIdx >= 0 ? galleryIdx : 0)
+                      }
+                      className="group relative block w-full aspect-[4/3] overflow-hidden cursor-zoom-in"
+                      aria-label={`Ampliar ${label}`}
+                    >
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={url}
+                        alt={label}
+                        decoding="async"
+                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
+                      />
+                      <span className="absolute inset-0 bg-black/0 group-hover:bg-black/35 flex items-center justify-center transition-colors">
+                        <span className="px-2 py-1 rounded-full bg-black/70 text-white text-[11px] font-semibold inline-flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                          <ZoomIn className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Ampliar</span>
+                        </span>
+                      </span>
+                    </button>
+                  ) : (
+                    <div className="aspect-[4/3] flex items-center justify-center text-[11px] text-[#94A3B8] px-2 text-center">
+                      No se pudo cargar esta foto
+                    </div>
+                  )}
+                  <p className="px-2.5 py-1.5 text-[11px] font-medium text-[#0F1E36] truncate border-t border-[#E2E8F0] bg-white">
+                    {label}
+                  </p>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export default function TripExecutionPanel({ userId }: { userId: string }) {
   const { lastEventTick } = useNotifications();
   const [bookings, setBookings] = useState<DbBookingRow[]>([]);
@@ -62,6 +309,10 @@ export default function TripExecutionPanel({ userId }: { userId: string }) {
   const [notes, setNotes] = useState('');
   const [photos, setPhotos] = useState<Record<string, string>>({});
   const [formNotice, setFormNotice] = useState<string | null>(null);
+  const [lightboxState, setLightboxState] = useState<{
+    images: LightboxImageItem[];
+    initialIndex: number;
+  } | null>(null);
 
   const loadBookings = async () => {
     const supabase = createBrowserSupabaseClient();
@@ -520,24 +771,73 @@ export default function TripExecutionPanel({ userId }: { userId: string }) {
                 </div>
               )}
 
-              {activeBooking.status === 'confirmed' && checkInRow && (
-                <div className="rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] p-4 space-y-2 text-xs">
-                  <p className="font-semibold text-[#0F1E36]">
-                    Entrega publicada por el Anfitrión · Odómetro: {checkInRow.odometer_km} km · Combustible: {checkInRow.fuel_level_eighths}/8
-                  </p>
-                  {!isHost && !checkInRow.confirmed_by_guest_at ? (
-                    <button
-                      type="button"
-                      onClick={() => void handleAcceptInspection(checkInRow, 'check_in')}
-                      className="min-h-[40px] px-4 py-2 rounded-lg bg-[#0F1E36] text-white font-semibold inline-flex items-center gap-1.5"
-                    >
-                      <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
-                      <span>Aceptar entrega conforme</span>
-                    </button>
-                  ) : (
-                    <p className="text-[#64748B]">
-                      Esperando aceptación conforme del Conductor.
+              {activeBooking.status === 'confirmed' && !isHost && !checkInRow && (
+                <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 flex items-start gap-3 text-xs text-amber-900">
+                  <Clock className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
+                  <div>
+                    <p className="font-semibold">Esperando acta de entrega del Anfitrión</p>
+                    <p className="mt-1 text-amber-800 leading-relaxed">
+                      Cuando el anfitrión suba el odómetro, nivel de combustible, observaciones y
+                      las 4 fotografías tomadas en vivo, aparecerán aquí para que las revises
+                      detalladamente antes de aceptar la entrega conforme.
                     </p>
+                  </div>
+                </div>
+              )}
+
+              {activeBooking.status === 'confirmed' && checkInRow && (
+                <div className="space-y-3">
+                  <InspectionEvidenceCard
+                    title="Acta de entrega publicada por el Anfitrión"
+                    inspection={checkInRow}
+                    onOpenLightbox={(images, initialIndex) =>
+                      setLightboxState({ images, initialIndex })
+                    }
+                  />
+                  {!isHost && !checkInRow.confirmed_by_guest_at ? (
+                    <div className="rounded-xl bg-[#F0FDFA] border border-[#00B4D8]/40 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <p className="text-xs text-[#0F1E36]">
+                        Verifica el kilometraje, nivel de combustible y las 4 fotos anteriores antes
+                        de confirmar que recibes el vehículo conforme.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => void handleAcceptInspection(checkInRow, 'check_in')}
+                        className="min-h-[42px] px-4 py-2 rounded-lg bg-[#0F1E36] hover:bg-[#2B4C7E] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 transition-colors"
+                      >
+                        <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+                        <span>Aceptar entrega conforme</span>
+                      </button>
+                    </div>
+                  ) : (
+                    <p className="text-xs text-[#64748B] px-1">
+                      Esperando aceptación conforme del Conductor tras revisar la evidencia.
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {activeBooking.status === 'in_progress' && isHost && !checkOutRow && (
+                <div className="space-y-3">
+                  <div className="rounded-xl border border-[#00B4D8]/35 bg-[#F0FDFA] p-4 flex items-start gap-3 text-xs text-[#0F1E36]">
+                    <Clock className="w-4 h-4 text-[#0086A8] shrink-0 mt-0.5" aria-hidden="true" />
+                    <div>
+                      <p className="font-semibold">Viaje en curso · Esperando devolución</p>
+                      <p className="mt-1 text-[#475569] leading-relaxed">
+                        Cuando el conductor devuelva el vehículo y cargue las 4 fotos en vivo con el
+                        odómetro y combustible final, podrás revisar toda la evidencia aquí antes de
+                        aceptar la devolución.
+                      </p>
+                    </div>
+                  </div>
+                  {checkInRow && (
+                    <InspectionEvidenceCard
+                      title="Referencia: Acta de entrega inicial"
+                      inspection={checkInRow}
+                      onOpenLightbox={(images, initialIndex) =>
+                        setLightboxState({ images, initialIndex })
+                      }
+                    />
                   )}
                 </div>
               )}
@@ -582,6 +882,13 @@ export default function TripExecutionPanel({ userId }: { userId: string }) {
                       />
                     ))}
                   </div>
+                  <textarea
+                    rows={2}
+                    value={notes}
+                    onChange={(e) => setNotes(e.target.value)}
+                    placeholder="Observaciones de devolución (opcional)"
+                    className="w-full px-3 py-2 text-xs border border-[#CBD5E1] rounded-lg"
+                  />
                   {formNotice && <p className="text-xs text-[#B45309]">{formNotice}</p>}
                   <button
                     type="button"
@@ -594,36 +901,85 @@ export default function TripExecutionPanel({ userId }: { userId: string }) {
               )}
 
               {activeBooking.status === 'in_progress' && checkOutRow && (
-                <div className="rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] p-4 space-y-2 text-xs">
-                  <p className="font-semibold text-[#0F1E36]">
-                    Devolución publicada por el Conductor · Odómetro: {checkOutRow.odometer_km} km · Combustible: {checkOutRow.fuel_level_eighths}/8
-                  </p>
+                <div className="space-y-3">
+                  <InspectionEvidenceCard
+                    title="Acta de devolución publicada por el Conductor"
+                    inspection={checkOutRow}
+                    previousInspection={checkInRow}
+                    onOpenLightbox={(images, initialIndex) =>
+                      setLightboxState({ images, initialIndex })
+                    }
+                  />
                   {isHost && !checkOutRow.confirmed_by_host_at ? (
-                    <button
-                      type="button"
-                      onClick={() => void handleAcceptInspection(checkOutRow, 'check_out')}
-                      className="min-h-[40px] px-4 py-2 rounded-lg bg-[#0F1E36] text-white font-semibold inline-flex items-center gap-1.5"
-                    >
-                      <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
-                      <span>Aceptar devolución conforme</span>
-                    </button>
+                    <div className="rounded-xl bg-[#F0FDFA] border border-[#00B4D8]/40 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <p className="text-xs text-[#0F1E36]">
+                        Revisa el odómetro, combustible, observaciones y las 4 fotos del conductor
+                        antes de aceptar la devolución y cerrar el contrato.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => void handleAcceptInspection(checkOutRow, 'check_out')}
+                        className="min-h-[42px] px-4 py-2 rounded-lg bg-[#0F1E36] hover:bg-[#2B4C7E] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 transition-colors"
+                      >
+                        <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+                        <span>Aceptar devolución conforme</span>
+                      </button>
+                    </div>
                   ) : (
-                    <p className="text-[#64748B]">
-                      Esperando aceptación conforme del Anfitrión.
+                    <p className="text-xs text-[#64748B] px-1">
+                      Esperando aceptación conforme del Anfitrión tras revisar la evidencia de devolución.
                     </p>
                   )}
                 </div>
               )}
 
-              {activeBooking.status === 'completed' && (
-                <div className="rounded-lg bg-[#F0FDFA] border border-[#00B4D8]/40 p-4 text-xs text-[#0F1E36]">
-                  <strong>¡Viaje completado con éxito!</strong> Entrega y devolución
-                  aceptadas conforme por ambas partes.
+              {['completed', 'closed'].includes(activeBooking.status) && (
+                <div className="space-y-4">
+                  <div className="rounded-lg bg-[#F0FDFA] border border-[#00B4D8]/40 p-4 text-xs text-[#0F1E36] space-y-1">
+                    <p>
+                      <strong>¡Viaje completado con éxito!</strong> Entrega y devolución
+                      aceptadas conforme por ambas partes.
+                    </p>
+                    {isHost && (
+                      <p className="text-[#0086A8]">
+                        Se generó automáticamente tu orden de liquidación pendiente en el panel de
+                        Finanzas RUEDALO. Asegúrate de tener tu método de cobro configurado en Mi
+                        Perfil → Datos de cuenta.
+                      </p>
+                    )}
+                  </div>
+                  {checkInRow && (
+                    <InspectionEvidenceCard
+                      title="Historial · Acta de entrega inicial"
+                      inspection={checkInRow}
+                      onOpenLightbox={(images, initialIndex) =>
+                        setLightboxState({ images, initialIndex })
+                      }
+                    />
+                  )}
+                  {checkOutRow && (
+                    <InspectionEvidenceCard
+                      title="Historial · Acta de devolución final"
+                      inspection={checkOutRow}
+                      previousInspection={checkInRow}
+                      onOpenLightbox={(images, initialIndex) =>
+                        setLightboxState({ images, initialIndex })
+                      }
+                    />
+                  )}
                 </div>
               )}
             </div>
           </div>
         </div>
+      )}
+
+      {lightboxState && (
+        <ImageLightbox
+          images={lightboxState.images}
+          initialIndex={lightboxState.initialIndex}
+          onClose={() => setLightboxState(null)}
+        />
       )}
     </section>
   );
