@@ -19,6 +19,7 @@ import {
   FileText,
   Upload,
   Pencil,
+  Wallet,
 } from 'lucide-react';
 import Navbar from '@/components/Navbar';
 import Footer from '@/components/Footer';
@@ -59,6 +60,19 @@ interface DbVehicleDoc {
   status: string;
   reviewer_note: string | null;
   created_at: string;
+}
+
+interface SystemPaymentMethodOption {
+  id: string;
+  name: string;
+  fields_json: { label: string; value: string }[];
+}
+
+interface HostPayoutMethodConfig {
+  payment_method_id: string;
+  method_name: string;
+  fields: { label: string; value: string }[];
+  updated_at?: string;
 }
 
 export default function ProfilePageClient() {
@@ -105,6 +119,15 @@ export default function ProfilePageClient() {
   const [editingVehicle, setEditingVehicle] = useState<DbMyVehicle | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
 
+  // Host payout method state (for Datos de cuenta)
+  const [systemPaymentMethods, setSystemPaymentMethods] = useState<SystemPaymentMethodOption[]>([]);
+  const [savedPayoutMethod, setSavedPayoutMethod] = useState<HostPayoutMethodConfig | null>(null);
+  const [selectedPayoutMethodId, setSelectedPayoutMethodId] = useState<string>('');
+  const [payoutFieldValues, setPayoutFieldValues] = useState<Record<string, string>>({});
+  const [payoutSaving, setPayoutSaving] = useState(false);
+  const [payoutError, setPayoutError] = useState<string | null>(null);
+  const [payoutSavedNotice, setPayoutSavedNotice] = useState(false);
+
   useEffect(() => {
     if (!user?.id) return;
     let active = true;
@@ -112,11 +135,11 @@ export default function ProfilePageClient() {
 
     const loadDbProfileData = async () => {
       await supabase.rpc('sync_expired_kyc_for_client', { p_client_id: user.id });
-      const [profRes, docsRes, vehRes] = await Promise.all([
+      const [profRes, docsRes, vehRes, methodsRes] = await Promise.all([
         supabase
           .from('clients')
           .select(
-            'kyc_status, kyc_rejection_reason, first_name, last_name, full_name, phone_whatsapp, birth_date, national_id_type, national_id_number, national_id_expires_at, driver_license_number, driver_license_grade, driver_license_expires_at, medical_cert_expires_at'
+            'kyc_status, kyc_rejection_reason, first_name, last_name, full_name, phone_whatsapp, birth_date, national_id_type, national_id_number, national_id_expires_at, driver_license_number, driver_license_grade, driver_license_expires_at, medical_cert_expires_at, payout_method_json'
           )
           .eq('id', user.id)
           .maybeSingle(),
@@ -132,9 +155,17 @@ export default function ProfilePageClient() {
           )
           .eq('host_id', user.id)
           .order('created_at', { ascending: false }),
+        supabase
+          .from('payment_methods')
+          .select('id, name, fields_json')
+          .eq('is_active', true)
+          .order('created_at', { ascending: true }),
       ]);
 
       if (!active) return;
+      const activeMethods = (methodsRes.data ?? []) as SystemPaymentMethodOption[];
+      setSystemPaymentMethods(activeMethods);
+
       if (profRes.data) {
         const p = profRes.data;
         setDbClient(p as DbClientKycSnapshot);
@@ -146,6 +177,29 @@ export default function ProfilePageClient() {
         if (p.birth_date) setEditBirthDate((prev) => prev || p.birth_date);
         if (p.national_id_type) setEditDocType(p.national_id_type as 'V' | 'E' | 'P');
         if (p.national_id_number) setEditDocNumber((prev) => prev || p.national_id_number);
+
+        const storedPayout = p.payout_method_json as HostPayoutMethodConfig | null;
+        if (storedPayout && typeof storedPayout === 'object' && storedPayout.method_name) {
+          setSavedPayoutMethod(storedPayout);
+          setSelectedPayoutMethodId((prev) => {
+            if (prev) return prev;
+            const byId = activeMethods.find((m) => m.id === storedPayout.payment_method_id);
+            const byName = activeMethods.find((m) => m.name === storedPayout.method_name);
+            return byId?.id ?? byName?.id ?? activeMethods[0]?.id ?? '';
+          });
+          setPayoutFieldValues((prev) => {
+            if (Object.keys(prev).length > 0) return prev;
+            const next: Record<string, string> = {};
+            for (const f of storedPayout.fields ?? []) {
+              if (f?.label) next[f.label] = f.value ?? '';
+            }
+            return next;
+          });
+        } else if (activeMethods.length > 0) {
+          setSelectedPayoutMethodId((prev) => prev || activeMethods[0].id);
+        }
+      } else if (activeMethods.length > 0) {
+        setSelectedPayoutMethodId((prev) => prev || activeMethods[0].id);
       }
       if (docsRes.data) {
         const deduped = new Map<string, DbKycDoc>();
@@ -1261,6 +1315,223 @@ export default function ProfilePageClient() {
                   </button>
                 </div>
               </form>
+            )}
+
+            {activeTab === 'datos' && (
+              <div className="mt-6 rounded-2xl border border-[#E2E8F0] bg-white p-6 space-y-5">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <h2 className="font-display text-lg font-bold text-[#0F1E36] flex items-center gap-2">
+                      <Wallet className="w-5 h-5 text-[#0086A8]" aria-hidden="true" />
+                      <span>Método de cobro para anfitrión</span>
+                    </h2>
+                    <p className="text-xs text-[#64748B] mt-0.5">
+                      Selecciona uno de los métodos aceptados por RUEDALO y carga tus datos para
+                      recibir las liquidaciones automáticas al finalizar cada viaje.
+                    </p>
+                  </div>
+                  {savedPayoutMethod && (
+                    <span className="px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold">
+                      Configurado: {savedPayoutMethod.method_name}
+                    </span>
+                  )}
+                </div>
+
+                {savedPayoutMethod && (
+                  <div className="rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] p-4 space-y-1.5 text-xs">
+                    <p className="font-semibold text-[#0F1E36]">
+                      Cuenta receptora guardada ({savedPayoutMethod.method_name})
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                      {(savedPayoutMethod.fields ?? []).map((f, idx) => (
+                        <p key={idx} className="text-[#475569] break-all">
+                          <span className="font-semibold text-[#0F1E36]">{f.label}:</span>{' '}
+                          {f.value}
+                        </p>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {systemPaymentMethods.length === 0 ? (
+                  <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-800">
+                    Aún no hay métodos de pago activos configurados por el equipo administrativo.
+                    Cuando Finanzas habilite los métodos aceptados, podrás registrar aquí tu cuenta
+                    de cobro.
+                  </div>
+                ) : (
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      setPayoutError(null);
+                      setPayoutSavedNotice(false);
+                      const chosen = systemPaymentMethods.find(
+                        (m) => m.id === selectedPayoutMethodId
+                      );
+                      if (!chosen) {
+                        setPayoutError('Selecciona un método de cobro disponible.');
+                        return;
+                      }
+                      const templateFields =
+                        chosen.fields_json.length > 0
+                          ? chosen.fields_json
+                          : [
+                              { label: 'Titular', value: '' },
+                              { label: 'Dato de cuenta / correo / teléfono', value: '' },
+                            ];
+                      const filledFields = templateFields.map((tf) => ({
+                        label: tf.label,
+                        value: (payoutFieldValues[tf.label] ?? '').trim(),
+                      }));
+                      const missing = filledFields.find((f) => f.value.length < 2);
+                      if (missing) {
+                        setPayoutError(`Completa el campo "${missing.label}".`);
+                        return;
+                      }
+
+                      setPayoutSaving(true);
+                      try {
+                        const payload: HostPayoutMethodConfig = {
+                          payment_method_id: chosen.id,
+                          method_name: chosen.name,
+                          fields: filledFields,
+                          updated_at: new Date().toISOString(),
+                        };
+                        const supabase = createBrowserSupabaseClient();
+                        const { error } = await supabase
+                          .from('clients')
+                          .update({ payout_method_json: payload })
+                          .eq('id', user.id);
+                        if (error) throw error;
+                        setSavedPayoutMethod(payload);
+                        setPayoutSavedNotice(true);
+                      } catch (err) {
+                        setPayoutError(
+                          err instanceof Error
+                            ? err.message
+                            : 'No se pudo guardar tu método de cobro.'
+                        );
+                      } finally {
+                        setPayoutSaving(false);
+                      }
+                    }}
+                    className="space-y-4"
+                  >
+                    <div>
+                      <span className="block text-xs font-medium text-[#0F1E36] mb-2">
+                        Elige un método de pago aceptado por el sistema
+                      </span>
+                      <div className="flex flex-wrap gap-2">
+                        {systemPaymentMethods.map((method) => {
+                          const isSelected = selectedPayoutMethodId === method.id;
+                          return (
+                            <button
+                              key={method.id}
+                              type="button"
+                              onClick={() => {
+                                setSelectedPayoutMethodId(method.id);
+                                setPayoutSavedNotice(false);
+                                setPayoutError(null);
+                                if (savedPayoutMethod?.payment_method_id === method.id) {
+                                  const restored: Record<string, string> = {};
+                                  for (const f of savedPayoutMethod.fields ?? []) {
+                                    restored[f.label] = f.value;
+                                  }
+                                  setPayoutFieldValues(restored);
+                                } else {
+                                  setPayoutFieldValues({});
+                                }
+                              }}
+                              className={`min-h-[40px] px-4 py-2 rounded-lg border text-xs font-semibold transition-colors ${
+                                isSelected
+                                  ? 'bg-[#0F1E36] text-white border-[#0F1E36]'
+                                  : 'bg-white text-[#475569] border-[#CBD5E1] hover:border-[#0F1E36] hover:text-[#0F1E36]'
+                              }`}
+                            >
+                              {method.name}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {(() => {
+                      const activeMethod = systemPaymentMethods.find(
+                        (m) => m.id === selectedPayoutMethodId
+                      );
+                      if (!activeMethod) return null;
+                      const fields =
+                        activeMethod.fields_json.length > 0
+                          ? activeMethod.fields_json
+                          : [
+                              { label: 'Titular', value: '' },
+                              { label: 'Dato de cuenta / correo / teléfono', value: '' },
+                            ];
+                      return (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                          {fields.map((field) => (
+                            <div key={`${activeMethod.id}-${field.label}`}>
+                              <label
+                                htmlFor={`host-payout-${field.label}`}
+                                className="block text-xs font-medium text-[#0F1E36]"
+                              >
+                                {field.label}
+                              </label>
+                              <input
+                                id={`host-payout-${field.label}`}
+                                type="text"
+                                required
+                                value={payoutFieldValues[field.label] ?? ''}
+                                onChange={(e) => {
+                                  setPayoutFieldValues((prev) => ({
+                                    ...prev,
+                                    [field.label]: e.target.value,
+                                  }));
+                                  setPayoutSavedNotice(false);
+                                }}
+                                placeholder={`Ingresa tu ${field.label.toLowerCase()}`}
+                                className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#2B4C7E]"
+                              />
+                            </div>
+                          ))}
+                        </div>
+                      );
+                    })()}
+
+                    {payoutError && (
+                      <div
+                        role="alert"
+                        className="rounded-xl bg-red-50 border border-red-200 px-4 py-3 text-xs font-medium text-red-700"
+                      >
+                        {payoutError}
+                      </div>
+                    )}
+
+                    {payoutSavedNotice && (
+                      <div
+                        role="status"
+                        className="rounded-xl bg-[#F0FDFA] border border-[#00B4D8]/40 px-4 py-3 text-xs font-medium text-[#0F1E36] flex items-center gap-2"
+                      >
+                        <CheckCircle2 className="w-4 h-4 text-[#0086A8]" aria-hidden="true" />
+                        <span>
+                          Método de cobro guardado. Finanzas utilizará estos datos cuando finalices
+                          tus viajes.
+                        </span>
+                      </div>
+                    )}
+
+                    <div className="pt-1">
+                      <button
+                        type="submit"
+                        disabled={payoutSaving}
+                        className="min-h-[44px] px-6 py-2.5 rounded-xl bg-[#00B4D8] hover:bg-[#00A2C4] disabled:opacity-60 text-[#0F1E36] text-sm font-semibold transition-colors"
+                      >
+                        {payoutSaving ? 'Guardando...' : 'Guardar método de cobro'}
+                      </button>
+                    </div>
+                  </form>
+                )}
+              </div>
             )}
           </div>
         </div>
