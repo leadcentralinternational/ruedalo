@@ -226,7 +226,7 @@ export function useAdminStore() {
   );
 
   const markPayoutSettled = useCallback(
-    (bookingId: string, reference: string) => {
+    (bookingId: string, reference: string, method?: string) => {
       const refCode = reference.trim() || `LIQ-${Date.now().toString().slice(-5)}`;
       setBookings((prev) =>
         prev.map((item) =>
@@ -246,6 +246,7 @@ export function useAdminStore() {
           bookingId,
           payoutType: 'host_settlement',
           referenceCode: refCode,
+          ...(method ? { method } : {}),
         }),
       }).then((res) => {
         if (res.ok) void refresh();

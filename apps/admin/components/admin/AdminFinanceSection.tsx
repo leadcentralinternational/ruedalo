@@ -15,6 +15,9 @@ import {
   Wallet,
   Power,
   Pencil,
+  Send,
+  X,
+  Clock,
 } from 'lucide-react';
 import {
   computePaymentMethodMetrics,
@@ -23,14 +26,14 @@ import {
   type AdminBooking,
   type DashboardKpis,
 } from '@/lib/admin-logic';
-import { DepositStatusLabel, PayoutStatusLabel } from './AdminStatusText';
+import { DepositStatusLabel } from './AdminStatusText';
 
 interface AdminFinanceSectionProps {
   bookings: AdminBooking[];
   kpis: DashboardKpis;
   hostSharePercent: number;
   enabledPayments?: string[];
-  onMarkPayoutSettled: (bookingId: string, reference: string) => void;
+  onMarkPayoutSettled: (bookingId: string, reference: string, method?: string) => void;
   onUpdateDepositStatus: (
     bookingId: string,
     status: AdminBooking['depositStatus']
@@ -101,6 +104,7 @@ interface DbPayoutOrder {
   booking_status: string;
   payout_type: string;
   status: 'pending' | 'processing' | 'completed' | 'failed';
+  is_virtual_order?: boolean;
   method: string;
   amount_usd: number;
   trip_total_usd: number;
@@ -113,7 +117,15 @@ interface DbPayoutOrder {
   host_name: string;
   host_phone: string | null;
   host_payout_method: HostPayoutMethodJson | null;
+  paid_account?: HostPayoutMethodJson | null;
 }
+
+const BOOKING_STATUS_LABEL: Record<string, string> = {
+  confirmed: 'Confirmada',
+  in_progress: 'Viaje en curso',
+  completed: 'Viaje completado',
+  closed: 'Contrato cerrado',
+};
 
 export default function AdminFinanceSection({
   bookings,
@@ -137,7 +149,11 @@ export default function AdminFinanceSection({
   const [pendingPayments, setPendingPayments] = useState<DbPaymentRow[]>([]);
   const [paymentMethods, setPaymentMethods] = useState<DbPaymentMethod[]>([]);
   const [payoutOrders, setPayoutOrders] = useState<DbPayoutOrder[]>([]);
-  const [payoutRefs, setPayoutRefs] = useState<Record<string, string>>({});
+  const [payingOrder, setPayingOrder] = useState<DbPayoutOrder | null>(null);
+  const [payModalMethod, setPayModalMethod] = useState('');
+  const [payModalReference, setPayModalReference] = useState('');
+  const [payModalError, setPayModalError] = useState<string | null>(null);
+  const [payModalBusy, setPayModalBusy] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [newMethodName, setNewMethodName] = useState<string>(() => allowedMethods[0] ?? '');
   const [newMethodFields, setNewMethodFields] = useState<{ label: string; value: string }[]>(() =>
@@ -748,270 +764,246 @@ export default function AdminFinanceSection({
             </div>
           </div>
         ) : activeTab === 'liquidaciones' ? (
-          <div className="p-5 space-y-6">
-            {/* Automatic Host Payout Orders generated when a contract finishes */}
+          <div className="p-5 space-y-8">
+            {/* 1. Pending Host Payouts: Admin clicks "Pagar" FIRST -> inspects host payout account -> processes transfer -> marks liquidated */}
             <div className="space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h3 className="text-sm font-bold text-[#0F1E36] flex items-center gap-2">
-                    <Wallet className="w-4 h-4 text-[#0086A8]" aria-hidden="true" />
-                    <span>Órdenes de pago a anfitriones ({payoutOrders.length})</span>
-                  </h3>
-                  <p className="text-xs text-[#64748B] mt-0.5">
-                    Se crean automáticamente en estado <strong>Pendiente</strong> al finalizar cada
-                    viaje/contrato con el monto neto correspondiente al anfitrión ({hostSharePercent}
-                    %).
-                  </p>
-                </div>
+              <div>
+                <h3 className="text-sm font-bold text-[#0F1E36] flex items-center gap-2">
+                  <Clock className="w-4 h-4 text-amber-600" aria-hidden="true" />
+                  <span>
+                    Pagos pendientes a anfitriones (
+                    {
+                      payoutOrders.filter(
+                        (p) => p.status === 'pending' || p.status === 'processing'
+                      ).length
+                    }
+                    )
+                  </span>
+                </h3>
+                <p className="text-xs text-[#64748B] mt-0.5">
+                  Pulsa <strong>Pagar</strong> en cualquier orden pendiente para ver y copiar el
+                  método de cobro del anfitrión, procesar tu transferencia y luego marcarla como
+                  liquidada.
+                </p>
               </div>
 
-              {payoutOrders.length === 0 ? (
+              {payoutOrders.filter((p) => p.status === 'pending' || p.status === 'processing')
+                .length === 0 ? (
                 <div className="rounded-xl border border-dashed border-[#CBD5E1] bg-[#F8FAFC] p-6 text-center text-xs text-[#64748B]">
-                  Aún no hay órdenes de pago generadas. Cuando un contrato pase a estado{' '}
-                  <strong>Completado</strong> (devolución aceptada por el anfitrión), aparecerá
-                  aquí automáticamente en estado pendiente.
+                  No hay pagos pendientes por liquidar a anfitriones.
                 </div>
               ) : (
-                <div className="space-y-3">
-                  {payoutOrders.map((order) => {
-                    const isPending =
-                      order.status === 'pending' || order.status === 'processing';
-                    const defaultRef =
-                      payoutRefs[order.id] ?? `LIQ-${order.booking_code.slice(-4)}`;
-                    const payoutMethod = order.host_payout_method;
-                    return (
-                      <div
-                        key={order.id}
-                        className={`rounded-xl border p-4 space-y-3 ${
-                          isPending
-                            ? 'border-amber-300 bg-amber-50/35'
-                            : 'border-[#E2E8F0] bg-white'
-                        }`}
-                      >
-                        <div className="flex flex-wrap items-start justify-between gap-3">
-                          <div className="space-y-0.5">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="font-mono text-xs font-bold text-[#2B4C7E]">
-                                {order.booking_code}
-                              </span>
-                              <span
-                                className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
-                                  isPending
-                                    ? 'bg-amber-100 text-amber-800 border border-amber-200'
-                                    : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                                }`}
-                              >
-                                {isPending ? 'Pendiente de pago' : 'Liquidado'}
-                              </span>
-                            </div>
-                            <p className="text-sm font-bold text-[#0F1E36]">
-                              {order.host_name}{' '}
-                              <span className="text-xs font-normal text-[#64748B]">
-                                · {order.vehicle_title} ({order.vehicle_plate})
-                              </span>
-                            </p>
-                            {order.host_phone && (
-                              <p className="text-xs text-[#64748B] font-mono">
-                                Teléfono: {order.host_phone}
-                              </p>
-                            )}
-                          </div>
-
-                          <div className="text-right tabular-nums">
-                            <p className="text-[11px] text-[#64748B]">Monto a pagar al anfitrión</p>
-                            <p className="font-display text-xl font-bold text-[#0F1E36]">
-                              {formatCurrencyUsd(order.amount_usd)}
-                            </p>
-                            <p className="text-[11px] text-[#64748B]">
-                              Viaje total: {formatCurrencyUsd(order.trip_total_usd)}
-                            </p>
-                          </div>
-                        </div>
-
-                        {/* Host saved payout account details */}
-                        <div className="rounded-lg border border-[#E2E8F0] bg-white p-3 space-y-2">
-                          {payoutMethod?.method_name && (payoutMethod.fields?.length ?? 0) > 0 ? (
-                            <>
-                              <p className="text-xs font-semibold text-[#0F1E36]">
-                                Cuenta de cobro del anfitrión: {payoutMethod.method_name}
-                              </p>
-                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                                {payoutMethod.fields!.map((field, idx) => {
-                                  const key = `${order.id}-${idx}`;
-                                  const copied = copiedKey === key;
-                                  return (
-                                    <div
-                                      key={key}
-                                      className="rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] px-2.5 py-2 flex items-center justify-between gap-2 text-xs"
-                                    >
-                                      <div className="min-w-0">
-                                        <span className="block text-[10px] text-[#64748B]">
-                                          {field.label}
-                                        </span>
-                                        <span className="font-semibold text-[#0F1E36] break-all">
-                                          {field.value}
-                                        </span>
-                                      </div>
-                                      <button
-                                        type="button"
-                                        onClick={() => void handleCopyText(key, field.value)}
-                                        className="px-2 py-1 rounded bg-white border border-[#CBD5E1] hover:border-[#0F1E36] text-[11px] font-semibold text-[#0F1E36] inline-flex items-center gap-1 shrink-0"
-                                      >
-                                        {copied ? (
-                                          <>
-                                            <Check className="w-3 h-3 text-emerald-600" aria-hidden="true" />
-                                            <span>Copiado</span>
-                                          </>
-                                        ) : (
-                                          <>
-                                            <Copy className="w-3 h-3" aria-hidden="true" />
-                                            <span>Copiar</span>
-                                          </>
-                                        )}
-                                      </button>
-                                    </div>
-                                  );
-                                })}
-                              </div>
-                            </>
-                          ) : (
-                            <p className="text-xs text-amber-800">
-                              <strong>Atención:</strong> El anfitrión aún no ha cargado su método de
-                              cobro en <em>Mi Perfil → Datos de cuenta</em>.
-                            </p>
-                          )}
-                        </div>
-
-                        {/* Action bar */}
-                        {isPending ? (
-                          <div className="flex flex-col sm:flex-row sm:items-center justify-end gap-2 pt-1">
-                            <input
-                              type="text"
-                              value={defaultRef}
-                              onChange={(e) =>
-                                setPayoutRefs((prev) => ({
-                                  ...prev,
-                                  [order.id]: e.target.value,
-                                }))
-                              }
-                              placeholder="Nro. referencia de transferencia"
-                              className="min-h-[36px] px-3 py-1.5 rounded-lg border border-[#CBD5E1] bg-white text-xs text-[#0F1E36] sm:w-60"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => {
-                                onMarkPayoutSettled(order.booking_id, defaultRef);
-                                window.setTimeout(loadFinanceData, 600);
-                              }}
-                              aria-label={`Marcar liquidación de ${order.booking_code} como pagada`}
-                              className="min-h-[36px] px-3.5 py-1.5 rounded-lg bg-[#0F1E36] hover:bg-[#2B4C7E] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
-                            >
-                              <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
-                              <span>Confirmar pago liquidado</span>
-                            </button>
-                          </div>
-                        ) : (
-                          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#64748B]">
-                            <span>Método utilizado: {order.method}</span>
-                            <span className="font-mono font-semibold text-[#0F1E36]">
-                              Ref: {order.reference_code ?? '—'}
-                            </span>
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-
-            {/* Historical bookings payout overview table */}
-            {activeBookings.length > 0 && (
-              <div className="space-y-2 pt-4 border-t border-[#E2E8F0]">
-                <h4 className="text-xs font-semibold text-[#64748B] uppercase tracking-wide">
-                  Resumen de reservas activas y contratos
-                </h4>
                 <div className="overflow-x-auto rounded-xl border border-[#E2E8F0]">
                   <table className="w-full text-left border-collapse">
                     <thead>
                       <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-xs font-semibold text-[#64748B]">
-                        <th className="py-3 px-4 whitespace-nowrap">Reserva</th>
+                        <th className="py-3 px-4 whitespace-nowrap">Contrato</th>
                         <th className="py-3 px-4 whitespace-nowrap">Anfitrión</th>
                         <th className="py-3 px-4 whitespace-nowrap">Vehículo</th>
+                        <th className="py-3 px-4 whitespace-nowrap">Cuenta configurada</th>
+                        <th className="py-3 px-4 text-right whitespace-nowrap">Monto viaje</th>
                         <th className="py-3 px-4 text-right whitespace-nowrap">
-                          Monto viaje
+                          Monto a pagar ({hostSharePercent}%)
                         </th>
-                        <th className="py-3 px-4 text-right whitespace-nowrap">
-                          Pago anfitrión
-                        </th>
-                        <th className="py-3 px-4 whitespace-nowrap">Estado</th>
-                        <th className="py-3 px-4 text-right whitespace-nowrap">
-                          Acción
-                        </th>
+                        <th className="py-3 px-4 text-right whitespace-nowrap">Acción</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#E2E8F0] text-sm">
-                      {activeBookings.map((booking) => (
-                        <tr
-                          key={booking.id}
-                          className="hover:bg-[#F8FAFC] transition-colors"
-                        >
-                          <td className="py-3.5 px-4 font-mono text-xs font-semibold text-[#2B4C7E] whitespace-nowrap">
-                            {booking.code}
-                          </td>
-                          <td className="py-3.5 px-4 whitespace-nowrap font-medium text-[#0F1E36]">
-                            {booking.hostName}
-                          </td>
-                          <td className="py-3.5 px-4 min-w-[180px]">
-                            <p className="text-xs font-medium text-[#0F1E36] truncate max-w-[200px]">
-                              {booking.vehicleTitle}
-                            </p>
-                            <p className="text-xs text-[#64748B]">
-                              {booking.paymentMethod}
-                              {booking.payoutReference
-                                ? ` · Ref ${booking.payoutReference}`
-                                : ''}
-                            </p>
-                          </td>
-                          <td className="py-3.5 px-4 text-right font-mono text-xs text-[#64748B] tabular-nums whitespace-nowrap">
-                            {formatCurrencyUsd(booking.tripTotal)}
-                          </td>
-                          <td className="py-3.5 px-4 text-right font-mono text-sm font-semibold text-[#0F1E36] tabular-nums whitespace-nowrap">
-                            {formatCurrencyUsd(booking.hostPayoutAmount)}
-                          </td>
-                          <td className="py-3.5 px-4 whitespace-nowrap">
-                            <PayoutStatusLabel status={booking.payoutStatus} />
-                          </td>
-                          <td className="py-3.5 px-4 text-right whitespace-nowrap">
-                            {booking.payoutStatus === 'Pendiente' ? (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  onMarkPayoutSettled(
-                                    booking.id,
-                                    `LIQ-2026-${booking.code.slice(-4)}`
-                                  );
-                                  window.setTimeout(loadFinanceData, 600);
-                                }}
-                                aria-label={`Marcar liquidación de ${booking.code} como pagada`}
-                                className="min-h-[34px] px-3 py-1.5 rounded-lg bg-[#0F1E36] hover:bg-[#2B4C7E] text-white text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
-                              >
-                                <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
-                                <span>Marcar liquidado</span>
-                              </button>
-                            ) : (
-                              <span className="text-xs text-[#64748B] font-mono">
-                                {booking.payoutReference ?? '—'}
-                              </span>
-                            )}
-                          </td>
-                        </tr>
-                      ))}
+                      {payoutOrders
+                        .filter((p) => p.status === 'pending' || p.status === 'processing')
+                        .map((order) => {
+                          const hostMethod = order.host_payout_method;
+                          const hasAccount =
+                            Boolean(hostMethod?.method_name) &&
+                            (hostMethod?.fields?.length ?? 0) > 0;
+                          const isCompletedTrip =
+                            order.booking_status === 'completed' ||
+                            order.booking_status === 'closed';
+                          return (
+                            <tr
+                              key={order.id}
+                              className="hover:bg-amber-50/40 transition-colors"
+                            >
+                              <td className="py-3.5 px-4 whitespace-nowrap">
+                                <p className="font-mono text-xs font-bold text-[#2B4C7E]">
+                                  {order.booking_code}
+                                </p>
+                                <span
+                                  className={`mt-1 inline-block px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                                    isCompletedTrip
+                                      ? 'bg-amber-100 text-amber-800 border border-amber-200'
+                                      : 'bg-sky-50 text-sky-800 border border-sky-200'
+                                  }`}
+                                >
+                                  {BOOKING_STATUS_LABEL[order.booking_status] ??
+                                    order.booking_status}
+                                </span>
+                              </td>
+                              <td className="py-3.5 px-4 whitespace-nowrap">
+                                <p className="text-xs font-semibold text-[#0F1E36]">
+                                  {order.host_name}
+                                </p>
+                                {order.host_phone && (
+                                  <p className="text-[11px] font-mono text-[#64748B]">
+                                    {order.host_phone}
+                                  </p>
+                                )}
+                              </td>
+                              <td className="py-3.5 px-4 min-w-[170px]">
+                                <p className="text-xs font-medium text-[#0F1E36]">
+                                  {order.vehicle_title}
+                                </p>
+                                <p className="text-[11px] font-mono text-[#64748B]">
+                                  {order.vehicle_plate}
+                                </p>
+                              </td>
+                              <td className="py-3.5 px-4 whitespace-nowrap">
+                                {hasAccount ? (
+                                  <span className="px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-semibold">
+                                    {hostMethod!.method_name}
+                                  </span>
+                                ) : (
+                                  <span className="px-2.5 py-1 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-semibold">
+                                    Sin cuenta cargada
+                                  </span>
+                                )}
+                              </td>
+                              <td className="py-3.5 px-4 text-right font-mono text-xs text-[#64748B] tabular-nums whitespace-nowrap">
+                                {formatCurrencyUsd(order.trip_total_usd)}
+                              </td>
+                              <td className="py-3.5 px-4 text-right font-mono text-sm font-bold text-[#0F1E36] tabular-nums whitespace-nowrap">
+                                {formatCurrencyUsd(order.amount_usd)}
+                              </td>
+                              <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setPayingOrder(order);
+                                    setPayModalMethod(
+                                      order.host_payout_method?.method_name ||
+                                        allowedMethods[0] ||
+                                        ''
+                                    );
+                                    setPayModalReference('');
+                                    setPayModalError(null);
+                                  }}
+                                  aria-label={`Pagar liquidación de ${order.booking_code} al anfitrión`}
+                                  className="min-h-[36px] px-4 py-1.5 rounded-lg bg-[#00B4D8] hover:bg-[#00A2C4] text-[#0F1E36] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                                >
+                                  <Send className="w-3.5 h-3.5" aria-hidden="true" />
+                                  <span>Pagar</span>
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
                     </tbody>
                   </table>
                 </div>
+              )}
+            </div>
+
+            {/* 2. Completed Host Payout Orders: Shows every liquidation + the exact payout method & account paid to */}
+            <div className="space-y-3 pt-6 border-t border-[#E2E8F0]">
+              <div>
+                <h3 className="text-sm font-bold text-[#0F1E36] flex items-center gap-2">
+                  <Wallet className="w-4 h-4 text-[#0086A8]" aria-hidden="true" />
+                  <span>
+                    Órdenes de pago liquidadas a anfitriones (
+                    {payoutOrders.filter((p) => p.status === 'completed').length})
+                  </span>
+                </h3>
+                <p className="text-xs text-[#64748B] mt-0.5">
+                  Historial de liquidaciones procesadas con referencia y el método de cobro al que
+                  se realizó cada pago.
+                </p>
               </div>
-            )}
+
+              {payoutOrders.filter((p) => p.status === 'completed').length === 0 ? (
+                <div className="rounded-xl border border-dashed border-[#CBD5E1] bg-[#F8FAFC] p-6 text-center text-xs text-[#64748B]">
+                  Todavía no hay liquidaciones completadas. Al procesar un pago pendiente aparecerá
+                  aquí con su referencia y el método de cobro al que se transfirió.
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {payoutOrders
+                    .filter((p) => p.status === 'completed')
+                    .map((order) => {
+                      const account = order.paid_account ?? order.host_payout_method;
+                      return (
+                        <div
+                          key={order.id}
+                          className="rounded-xl border border-[#E2E8F0] bg-white p-4 space-y-3"
+                        >
+                          <div className="flex flex-wrap items-start justify-between gap-3">
+                            <div className="space-y-0.5">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="font-mono text-xs font-bold text-[#2B4C7E]">
+                                  {order.booking_code}
+                                </span>
+                                <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-semibold inline-flex items-center gap-1">
+                                  <CheckCircle2 className="w-3 h-3" aria-hidden="true" />
+                                  Liquidado
+                                </span>
+                                <span className="px-2 py-0.5 rounded-full bg-[#F1F5F9] text-[#0F1E36] text-[11px] font-semibold">
+                                  Pagado vía {order.method}
+                                </span>
+                              </div>
+                              <p className="text-sm font-bold text-[#0F1E36]">
+                                {order.host_name}{' '}
+                                <span className="text-xs font-normal text-[#64748B]">
+                                  · {order.vehicle_title} ({order.vehicle_plate})
+                                </span>
+                              </p>
+                              <p className="text-xs text-[#64748B] font-mono">
+                                Ref: <strong className="text-[#0F1E36]">{order.reference_code ?? '—'}</strong>
+                                {order.processed_at
+                                  ? ` · Procesado: ${String(order.processed_at).slice(0, 10)}`
+                                  : ''}
+                              </p>
+                            </div>
+
+                            <div className="text-right tabular-nums">
+                              <p className="text-[11px] text-[#64748B]">Monto liquidado</p>
+                              <p className="font-display text-xl font-bold text-emerald-700">
+                                {formatCurrencyUsd(order.amount_usd)}
+                              </p>
+                              <p className="text-[11px] text-[#64748B]">
+                                Viaje total: {formatCurrencyUsd(order.trip_total_usd)}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-3 space-y-1.5 text-xs">
+                            <p className="font-semibold text-[#0F1E36]">
+                              Método de cobro al que se realizó el pago:{' '}
+                              <span className="text-[#0086A8]">
+                                {account?.method_name || order.method}
+                              </span>
+                            </p>
+                            {account?.fields && account.fields.length > 0 ? (
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                                {account.fields.map((field, idx) => (
+                                  <p key={idx} className="text-[#475569] break-all">
+                                    <span className="font-semibold text-[#0F1E36]">
+                                      {field.label}:
+                                    </span>{' '}
+                                    {field.value}
+                                  </p>
+                                ))}
+                              </div>
+                            ) : (
+                              <p className="text-[#64748B]">
+                                Liquidación registrada mediante {order.method}.
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                </div>
+              )}
+            </div>
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -1088,6 +1080,291 @@ export default function AdminFinanceSection({
           </div>
         )}
       </div>
+
+      {/* Modal: Procesar pago a anfitrión (1. Ver & copiar método de cobro -> 2. Transferir -> 3. Marcar liquidado) */}
+      {payingOrder && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#0F1E36]/55 backdrop-blur-[2px] p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !payModalBusy) setPayingOrder(null);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="pay-host-modal-title"
+            className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl bg-white border border-[#E2E8F0] shadow-2xl"
+          >
+            <div className="sticky top-0 z-10 px-5 py-4 bg-[#0F1E36] text-white flex items-center justify-between gap-3">
+              <div>
+                <p className="text-[11px] uppercase tracking-wider text-[#00B4D8] font-semibold">
+                  Liquidación a anfitrión · {payingOrder.booking_code}
+                </p>
+                <h3 id="pay-host-modal-title" className="font-display text-lg font-bold">
+                  {payingOrder.host_name}
+                </h3>
+                <p className="text-xs text-white/75">
+                  {payingOrder.vehicle_title} ({payingOrder.vehicle_plate})
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={payModalBusy}
+                onClick={() => setPayingOrder(null)}
+                aria-label="Cerrar ventana de pago"
+                className="w-9 h-9 rounded-lg bg-white/10 hover:bg-white/20 flex items-center justify-center transition-colors shrink-0"
+              >
+                <X className="w-5 h-5" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-5">
+              {/* Amount to transfer */}
+              <div className="rounded-xl border border-[#00B4D8]/40 bg-[#F0FDFA] p-4 flex items-center justify-between gap-3">
+                <div>
+                  <p className="text-[11px] font-semibold text-[#0086A8] uppercase tracking-wide">
+                    Monto exacto a transferir al anfitrión
+                  </p>
+                  <p className="font-display text-2xl font-bold text-[#0F1E36] tabular-nums">
+                    {formatCurrencyUsd(payingOrder.amount_usd)} USD
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void handleCopyText('modal-amount', String(payingOrder.amount_usd))
+                  }
+                  className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors shrink-0 ${
+                    copiedKey === 'modal-amount'
+                      ? 'bg-emerald-600 text-white'
+                      : 'bg-white border border-[#CBD5E1] text-[#0F1E36] hover:border-[#0F1E36]'
+                  }`}
+                >
+                  {copiedKey === 'modal-amount' ? (
+                    <>
+                      <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Copiado</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Copiar monto</span>
+                    </>
+                  )}
+                </button>
+              </div>
+
+              {/* Step 1: Host Payout Method details */}
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <h4 className="text-xs font-bold text-[#0F1E36] uppercase tracking-wide">
+                    1. Datos de cobro del anfitrión
+                  </h4>
+                  {payingOrder.host_payout_method?.fields &&
+                    payingOrder.host_payout_method.fields.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const all = [
+                            `Anfitrión: ${payingOrder.host_name}`,
+                            `Contrato: ${payingOrder.booking_code}`,
+                            `Método: ${payingOrder.host_payout_method?.method_name ?? ''}`,
+                            `Monto: $${payingOrder.amount_usd} USD`,
+                            ...(payingOrder.host_payout_method?.fields ?? []).map(
+                              (f) => `${f.label}: ${f.value}`
+                            ),
+                          ].join('\n');
+                          void handleCopyText('modal-all', all);
+                        }}
+                        className="text-[11px] font-semibold text-[#0086A8] hover:text-[#0F1E36] inline-flex items-center gap-1"
+                      >
+                        {copiedKey === 'modal-all' ? (
+                          <>
+                            <Check className="w-3 h-3 text-emerald-600" aria-hidden="true" />
+                            <span className="text-emerald-700">¡Todos copiados!</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3 h-3" aria-hidden="true" />
+                            <span>Copiar todos los datos</span>
+                          </>
+                        )}
+                      </button>
+                    )}
+                </div>
+
+                {payingOrder.host_payout_method?.method_name &&
+                (payingOrder.host_payout_method.fields?.length ?? 0) > 0 ? (
+                  <div className="rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] p-3.5 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-[#0F1E36]">
+                        Método configurado: {payingOrder.host_payout_method.method_name}
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[10px] font-semibold">
+                        Verificado en perfil
+                      </span>
+                    </div>
+                    <div className="space-y-2">
+                      {payingOrder.host_payout_method.fields!.map((field, idx) => {
+                        const key = `modal-field-${idx}`;
+                        const isCopied = copiedKey === key;
+                        return (
+                          <div
+                            key={key}
+                            className="rounded-lg bg-white border border-[#E2E8F0] px-3 py-2 flex items-center justify-between gap-3 text-xs"
+                          >
+                            <div className="min-w-0">
+                              <span className="block text-[10px] text-[#64748B]">
+                                {field.label}
+                              </span>
+                              <span className="font-semibold text-[#0F1E36] break-all select-all">
+                                {field.value}
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => void handleCopyText(key, field.value)}
+                              className={`px-2.5 py-1 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 transition-colors ${
+                                isCopied
+                                  ? 'bg-emerald-600 text-white'
+                                  : 'bg-[#F8FAFC] border border-[#CBD5E1] text-[#0F1E36] hover:border-[#0F1E36]'
+                              }`}
+                            >
+                              {isCopied ? (
+                                <>
+                                  <Check className="w-3 h-3" aria-hidden="true" />
+                                  <span>Copiado</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="w-3 h-3" aria-hidden="true" />
+                                  <span>Copiar</span>
+                                </>
+                              )}
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-900 space-y-1">
+                    <p className="font-semibold">
+                      Este anfitrión aún no ha registrado su método de cobro en Mi Perfil → Datos de
+                      cuenta.
+                    </p>
+                    {payingOrder.host_phone && (
+                      <p className="font-mono text-amber-800">
+                        Contacto WhatsApp / Teléfono: {payingOrder.host_phone}
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Step 2: Confirm processed payment & mark liquidated */}
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  setPayModalError(null);
+                  const cleanRef = payModalReference.trim();
+                  const cleanMethod = payModalMethod.trim();
+                  if (!cleanMethod) {
+                    setPayModalError('Indica el método de cobro utilizado para la transferencia.');
+                    return;
+                  }
+                  if (cleanRef.length < 3) {
+                    setPayModalError(
+                      'Ingresa el número de referencia real de la transferencia procesada.'
+                    );
+                    return;
+                  }
+                  setPayModalBusy(true);
+                  try {
+                    onMarkPayoutSettled(payingOrder.booking_id, cleanRef, cleanMethod);
+                    setPayingOrder(null);
+                    window.setTimeout(loadFinanceData, 650);
+                  } finally {
+                    setPayModalBusy(false);
+                  }
+                }}
+                className="space-y-3 pt-4 border-t border-[#E2E8F0]"
+              >
+                <h4 className="text-xs font-bold text-[#0F1E36] uppercase tracking-wide">
+                  2. Registrar transferencia y marcar como liquidado
+                </h4>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label
+                      htmlFor="pay-host-method"
+                      className="block text-xs font-medium text-[#0F1E36]"
+                    >
+                      Método al que se transfirió
+                    </label>
+                    <input
+                      id="pay-host-method"
+                      type="text"
+                      required
+                      value={payModalMethod}
+                      onChange={(e) => setPayModalMethod(e.target.value)}
+                      placeholder="Ej. Zelle, Pago Móvil"
+                      className="mt-1 w-full min-h-[40px] px-3 py-2 rounded-lg border border-[#CBD5E1] text-xs text-[#0F1E36] focus:outline-none focus:border-[#2B4C7E]"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="pay-host-ref"
+                      className="block text-xs font-medium text-[#0F1E36]"
+                    >
+                      Número de referencia del pago
+                    </label>
+                    <input
+                      id="pay-host-ref"
+                      type="text"
+                      required
+                      value={payModalReference}
+                      onChange={(e) => setPayModalReference(e.target.value)}
+                      placeholder="Ej. 00482918"
+                      className="mt-1 w-full min-h-[40px] px-3 py-2 rounded-lg border border-[#CBD5E1] text-xs text-[#0F1E36] focus:outline-none focus:border-[#2B4C7E]"
+                    />
+                  </div>
+                </div>
+
+                {payModalError && (
+                  <p
+                    role="alert"
+                    className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700 font-medium"
+                  >
+                    {payModalError}
+                  </p>
+                )}
+
+                <div className="flex flex-col sm:flex-row justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    disabled={payModalBusy}
+                    onClick={() => setPayingOrder(null)}
+                    className="min-h-[40px] px-4 py-2 rounded-xl border border-[#CBD5E1] text-xs font-semibold text-[#475569] hover:bg-[#F8FAFC]"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={payModalBusy}
+                    className="min-h-[40px] px-5 py-2 rounded-xl bg-[#0F1E36] hover:bg-[#2B4C7E] disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
+                  >
+                    <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+                    <span>
+                      {payModalBusy ? 'Registrando...' : 'Marcar como liquidado'}
+                    </span>
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
