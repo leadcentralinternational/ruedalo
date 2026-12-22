@@ -8,6 +8,8 @@ import {
   XCircle,
   Car,
   UserCheck,
+  CreditCard,
+  Camera,
 } from 'lucide-react';
 import type { AdminDecisionStatus, KycReviewItem } from '@/lib/admin-logic';
 import { DecisionStatusLabel } from './AdminStatusText';
@@ -32,7 +34,7 @@ export default function AdminVerificationsSection({
   onSelectItemId,
   onReviewDecision,
 }: AdminVerificationsSectionProps) {
-  const [kindFilter, setKindFilter] = useState<'todos' | 'identidad' | 'vehiculo'>(
+  const [kindFilter, setKindFilter] = useState<'todos' | 'identidad' | 'conduccion' | 'vehiculo'>(
     'todos'
   );
   const [statusFilter, setStatusFilter] = useState<
@@ -191,7 +193,8 @@ export default function AdminVerificationsSection({
           {(
             [
               { id: 'todos', label: 'Todos los tipos' },
-              { id: 'identidad', label: 'Identidad y licencias' },
+              { id: 'identidad', label: 'Nivel 1 · Identidad' },
+              { id: 'conduccion', label: 'Nivel 2 · Conducción' },
               { id: 'vehiculo', label: 'Vehículos INTT' },
             ] as const
           ).map((tab) => (
@@ -270,6 +273,11 @@ export default function AdminVerificationsSection({
                         <div className="flex items-center gap-1.5 text-xs text-[#64748B]">
                           {item.kind === 'identidad' ? (
                             <UserCheck
+                              className="w-3.5 h-3.5 text-[#0086A8] shrink-0"
+                              aria-hidden="true"
+                            />
+                          ) : item.kind === 'conduccion' ? (
+                            <CreditCard
                               className="w-3.5 h-3.5 text-[#2B4C7E] shrink-0"
                               aria-hidden="true"
                             />
@@ -320,8 +328,10 @@ export default function AdminVerificationsSection({
                   <div className="flex items-center gap-2 text-xs text-[#64748B]">
                     <span>
                       {activeItem.kind === 'identidad'
-                        ? 'Verificación de identidad'
-                        : 'Verificación vehicular'}
+                        ? 'Nivel 1 · Identidad (habilita publicar vehículos)'
+                        : activeItem.kind === 'conduccion'
+                          ? 'Nivel 2 · Conducción (habilita alquilar vehículos)'
+                          : 'Verificación vehicular (KYV)'}
                     </span>
                     <span aria-hidden="true">·</span>
                     <span className="font-mono text-[#2B4C7E] font-medium">
@@ -382,6 +392,25 @@ export default function AdminVerificationsSection({
                                 </span>
                               )}
                             </div>
+                            {doc.metadata && doc.metadata.capture_source === 'live_camera' && (
+                              <div className="mt-1.5 inline-flex flex-wrap items-center gap-x-2 gap-y-0.5 rounded-md bg-[#F0FDFA] border border-[#00B4D8]/35 px-2 py-1 text-[11px] text-[#0F1E36]">
+                                <span className="inline-flex items-center gap-1 font-semibold text-[#0086A8]">
+                                  <Camera className="w-3 h-3" aria-hidden="true" />
+                                  Captura en vivo
+                                </span>
+                                {doc.metadata.captured_at_local && (
+                                  <span className="font-mono">
+                                    {doc.metadata.captured_at_local}
+                                    {doc.metadata.timezone ? ` (${doc.metadata.timezone})` : ''}
+                                  </span>
+                                )}
+                                {doc.metadata.camera_label && (
+                                  <span className="text-[#64748B]">
+                                    · {doc.metadata.camera_label}
+                                  </span>
+                                )}
+                              </div>
+                            )}
                           </div>
                           <div className="flex items-center gap-2 min-w-0 max-w-full">
                             <span

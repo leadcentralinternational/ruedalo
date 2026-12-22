@@ -1,6 +1,6 @@
 export type AuthProvider = 'google' | 'apple' | 'email';
 
-import { getLocalTodayIso } from '@ruedalo/types';
+import { getLocalTodayIso, type KycStatus } from '@ruedalo/types';
 
 export type UserRole = 'conductor' | 'anfitrion' | 'ambos';
 
@@ -17,6 +17,16 @@ export interface UserAccount {
   createdAt: string;
 }
 
+export interface SelfieCaptureMetadata {
+  capture_source: 'live_camera';
+  captured_at_iso: string;
+  captured_at_local: string;
+  timezone: string;
+  camera_label: string;
+  resolution: string;
+  user_agent: string;
+}
+
 export interface IdentityDocumentStep {
   docType: 'Cédula' | 'Pasaporte';
   docNumber: string;
@@ -26,19 +36,27 @@ export interface IdentityDocumentStep {
   updatedAt?: string;
 }
 
+export interface IdentitySelfieStep {
+  selfieFileName: string;
+  metadata?: SelfieCaptureMetadata;
+  status: VerificationStatus;
+  updatedAt?: string;
+}
+
 export interface DriverLicenseStep {
   licenseNumber: string;
   grade: '3er grado' | '4to grado' | '5to grado' | 'Internacional';
   expiryDate: string;
   fileName: string;
+  backFileName: string;
   status: VerificationStatus;
   updatedAt?: string;
 }
 
-export interface MedicalSelfieStep {
+export interface MedicalCertStep {
   medicalCertNumber: string;
   medicalExpiryDate: string;
-  selfieFileName: string;
+  fileName: string;
   status: VerificationStatus;
   updatedAt?: string;
 }
@@ -51,8 +69,9 @@ export interface PhoneVerificationStep {
 
 export interface IdentityVerificationState {
   document: IdentityDocumentStep;
+  selfie: IdentitySelfieStep;
   license: DriverLicenseStep;
-  medicalSelfie: MedicalSelfieStep;
+  medicalCert: MedicalCertStep;
   phone: PhoneVerificationStep;
 }
 
@@ -109,17 +128,22 @@ export function createInitialIdentityState(phone = ''): IdentityVerificationStat
       fileName: '',
       status: 'pendiente',
     },
+    selfie: {
+      selfieFileName: '',
+      status: 'pendiente',
+    },
     license: {
       licenseNumber: '',
       grade: '3er grado',
       expiryDate: '',
       fileName: '',
+      backFileName: '',
       status: 'pendiente',
     },
-    medicalSelfie: {
+    medicalCert: {
       medicalCertNumber: '',
       medicalExpiryDate: '',
-      selfieFileName: '',
+      fileName: '',
       status: 'pendiente',
     },
     phone: {
@@ -127,6 +151,47 @@ export function createInitialIdentityState(phone = ''): IdentityVerificationStat
       status: 'pendiente',
     },
   };
+}
+
+export function normalizeIdentityState(raw: unknown): IdentityVerificationState {
+  const base = createInitialIdentityState();
+  if (!raw || typeof raw !== 'object') return base;
+  const obj = raw as Partial<IdentityVerificationState>;
+  return {
+    document: { ...base.document, ...(obj.document ?? {}) },
+    selfie: { ...base.selfie, ...(obj.selfie ?? {}) },
+    license: { ...base.license, ...(obj.license ?? {}) },
+    medicalCert: { ...base.medicalCert, ...(obj.medicalCert ?? {}) },
+    phone: { ...base.phone, ...(obj.phone ?? {}) },
+  };
+}
+
+/**
+ * Permisos desacoplados por nivel (Tarea #192):
+ * - Nivel 1 (Identidad: CI + Selfie en vivo) habilita publicar carros.
+ * - Nivel 2 (Conducción: Licencia frente/reverso + Certificado médico) + Nivel 1 habilita alquilar.
+ */
+export function canPublishVehicle(identityStatus?: KycStatus | string | null): boolean {
+  return identityStatus === 'approved';
+}
+
+export function canBookVehicle(
+  identityStatus?: KycStatus | string | null,
+  drivingStatus?: KycStatus | string | null
+): boolean {
+  return identityStatus === 'approved' && drivingStatus === 'approved';
+}
+
+export function isAllowedImageFile(fileName: string, mimeType?: string): boolean {
+  const cleanMime = (mimeType ?? '').trim().toLowerCase();
+  const cleanName = fileName.trim().toLowerCase();
+  if (cleanMime === 'application/pdf' || cleanName.endsWith('.pdf')) {
+    return false;
+  }
+  if (cleanMime) {
+    return ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'].includes(cleanMime);
+  }
+  return /\.(jpe?g|png|webp)$/i.test(cleanName);
 }
 
 export function validateLoginForm(
@@ -204,10 +269,33 @@ export function validateIdentityDocument(input: {
   return errors;
 }
 
+export function validateIdentitySelfie(input: {
+  selfieFileName: string;
+  metadata?: SelfieCaptureMetadata | null;
+}): Record<string, string> {
+  const errors: Record<string, string> = {};
+
+  if (!input.selfieFileName.trim()) {
+    errors.selfieFileName = 'Debes tomar tu selfie en vivo con la cámara sosteniendo tu cédula.';
+  } else if (
+    !input.metadata ||
+    input.metadata.capture_source !== 'live_camera' ||
+    !input.metadata.captured_at_iso
+  ) {
+    errors.selfieFileName =
+      'La selfie debe capturarse en vivo desde la cámara con metadatos de fecha y hora (no desde galería).';
+  }
+
+  return errors;
+}
+
 export function validateDriverLicense(input: {
   licenseNumber: string;
   expiryDate: string;
   fileName: string;
+  backFileName: string;
+  frontMimeType?: string;
+  backMimeType?: string;
 }): Record<string, string> {
   const errors: Record<string, string> = {};
 
@@ -220,16 +308,23 @@ export function validateDriverLicense(input: {
     errors.expiryDate = 'La fecha de vencimiento no puede ser anterior a la fecha actual.';
   }
   if (!input.fileName.trim()) {
-    errors.fileName = 'Adjunta una foto legible de tu licencia.';
+    errors.fileName = 'Adjunta la foto frontal de tu licencia (imagen JPG, PNG o WebP).';
+  } else if (!isAllowedImageFile(input.fileName, input.frontMimeType)) {
+    errors.fileName = 'La foto frontal debe ser una imagen (JPG, PNG o WebP). No se acepta PDF.';
+  }
+  if (!input.backFileName.trim()) {
+    errors.backFileName = 'Adjunta la foto del reverso de tu licencia (imagen JPG, PNG o WebP).';
+  } else if (!isAllowedImageFile(input.backFileName, input.backMimeType)) {
+    errors.backFileName = 'La foto del reverso debe ser una imagen (JPG, PNG o WebP). No se acepta PDF.';
   }
 
   return errors;
 }
 
-export function validateMedicalSelfie(input: {
+export function validateMedicalCert(input: {
   medicalCertNumber: string;
   medicalExpiryDate: string;
-  selfieFileName: string;
+  fileName: string;
 }): Record<string, string> {
   const errors: Record<string, string> = {};
 
@@ -241,8 +336,8 @@ export function validateMedicalSelfie(input: {
   } else if (isPastExpiryDate(input.medicalExpiryDate)) {
     errors.medicalExpiryDate = 'La fecha de vencimiento no puede ser anterior a la fecha actual.';
   }
-  if (!input.selfieFileName.trim()) {
-    errors.selfieFileName = 'Adjunta o captura una selfie sosteniendo tu documento.';
+  if (!input.fileName.trim()) {
+    errors.fileName = 'Adjunta tu certificado médico vial vigente.';
   }
 
   return errors;
@@ -308,22 +403,14 @@ export function validateVehicleVerificationForm(input: {
   return errors;
 }
 
-export function computeIdentityProgress(
-  state: IdentityVerificationState
-): ProgressSummary {
-  const statuses: VerificationStatus[] = [
-    state.phone.status,
-    state.document.status,
-    state.license.status,
-    state.medicalSelfie.status,
-  ];
+function summarizeStatuses(statuses: VerificationStatus[]): ProgressSummary {
   const total = statuses.length;
   const completed = statuses.filter((s) => s !== 'pendiente').length;
   const verifiedCount = statuses.filter((s) => s === 'verificado').length;
-  const percent = Math.round((completed / total) * 100);
+  const percent = total > 0 ? Math.round((completed / total) * 100) : 0;
 
   let overallStatus: VerificationStatus = 'pendiente';
-  if (verifiedCount === total) {
+  if (verifiedCount === total && total > 0) {
     overallStatus = 'verificado';
   } else if (completed > 0) {
     overallStatus = 'en_revision';
@@ -336,6 +423,32 @@ export function computeIdentityProgress(
     percent,
     overallStatus,
   };
+}
+
+/** Nivel 1 (Identidad): Cédula + Selfie en vivo -> habilita publicar carros */
+export function computeLevel1Progress(
+  state: IdentityVerificationState
+): ProgressSummary {
+  return summarizeStatuses([state.document.status, state.selfie.status]);
+}
+
+/** Nivel 2 (Conducción): Licencia ambos lados + Certificado médico vial -> habilita alquilar */
+export function computeLevel2Progress(
+  state: IdentityVerificationState
+): ProgressSummary {
+  return summarizeStatuses([state.license.status, state.medicalCert.status]);
+}
+
+/** Progreso total combinado de las 2 etapas (4 requisitos documentales) */
+export function computeIdentityProgress(
+  state: IdentityVerificationState
+): ProgressSummary {
+  return summarizeStatuses([
+    state.document.status,
+    state.selfie.status,
+    state.license.status,
+    state.medicalCert.status,
+  ]);
 }
 
 export function getStatusLabel(status: VerificationStatus): string {

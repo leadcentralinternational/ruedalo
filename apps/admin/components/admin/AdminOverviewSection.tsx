@@ -489,8 +489,10 @@ export default function AdminOverviewSection({
                     <div className="flex items-center gap-2 text-xs text-[#64748B]">
                       <span className="font-medium text-[#2B4C7E]">
                         {item.kind === 'identidad'
-                          ? 'Identidad KYC'
-                          : 'Vehículo INTT'}
+                          ? 'Nivel 1 · Identidad'
+                          : item.kind === 'conduccion'
+                            ? 'Nivel 2 · Conducción'
+                            : 'Vehículo INTT'}
                       </span>
                       <span aria-hidden="true">·</span>
                       <span>{item.city}</span>

@@ -78,12 +78,12 @@ export default function PublishCarPageClient() {
   const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [isPublishing, setIsPublishing] = useState(false);
   const [publishNotice, setPublishNotice] = useState<string | null>(null);
-  const [kycStatus, setKycStatus] = useState<string | null>(null);
-  const [kycReason, setKycReason] = useState<string | null>(null);
+  const [identityStatus, setIdentityStatus] = useState<string | null>(null);
+  const [identityReason, setIdentityReason] = useState<string | null>(null);
 
   useEffect(() => {
     if (!user?.id) {
-      setKycStatus(null);
+      setIdentityStatus(null);
       return;
     }
     let active = true;
@@ -93,30 +93,23 @@ export default function PublishCarPageClient() {
       .then(() =>
         supabase
           .from('clients')
-          .select('kyc_status, kyc_rejection_reason, full_name, phone_whatsapp')
+          .select('identity_status, identity_rejection_reason, full_name, phone_whatsapp')
           .eq('id', user.id)
           .maybeSingle()
       )
       .then(({ data }) => {
         if (!active) return;
-        setKycStatus(data?.kyc_status ?? 'not_submitted');
-        setKycReason(data?.kyc_rejection_reason ?? null);
+        setIdentityStatus(data?.identity_status ?? 'not_submitted');
+        setIdentityReason(data?.identity_rejection_reason ?? null);
         const verifiedName = data?.full_name || user.fullName || '';
         const localVerifiedPhone =
           identity.phone.status === 'verificado' ? identity.phone.phone.trim() : '';
-        const verifiedPhone =
+        const contactPhone =
           (data?.phone_whatsapp || user.phone || localVerifiedPhone || '').trim();
-        // Si el teléfono ya fue verificado localmente pero aún faltaba en public.clients, sincronizarlo automáticamente
-        if (!data?.phone_whatsapp && verifiedPhone.replace(/\D/g, '').length >= 7) {
-          void supabase
-            .from('clients')
-            .update({ phone_whatsapp: verifiedPhone, updated_at: new Date().toISOString() })
-            .eq('id', user.id);
-        }
         setForm((prev) => ({
           ...prev,
           hostName: verifiedName || prev.hostName,
-          hostPhone: verifiedPhone || prev.hostPhone,
+          hostPhone: prev.hostPhone || contactPhone,
         }));
       });
     return () => {
@@ -133,7 +126,7 @@ export default function PublishCarPageClient() {
     const validationErrors = validateHostListingForm(form);
     if (form.hostPhone.replace(/\D/g, '').length < 7) {
       validationErrors.hostPhone =
-        'Aún no tienes un número de teléfono validado en tu perfil. Valídalo en Mi perfil → Validación de identidad para poder publicar.';
+        'Ingresa un teléfono / WhatsApp de contacto válido (mín. 7 dígitos) para coordinar entregas.';
     }
     if (fuelBase === 'Híbrido' && hybridPrimary === hybridSecondary) {
       validationErrors.fuel = 'Para vehículos híbridos debes seleccionar dos tipos de combustible distintos.';
@@ -201,6 +194,15 @@ export default function PublishCarPageClient() {
       const supabase = createBrowserSupabaseClient();
       const { data: authData } = await supabase.auth.getUser();
       if (authData.user) {
+        if (form.hostPhone.trim().length >= 7) {
+          await supabase
+            .from('clients')
+            .update({
+              phone_whatsapp: form.hostPhone.trim(),
+              updated_at: new Date().toISOString(),
+            })
+            .eq('id', authData.user.id);
+        }
         const bodyTypeMap: Record<HostCategory, string> = {
           SUV: 'suv',
           Sedán: 'sedan',
@@ -321,7 +323,7 @@ export default function PublishCarPageClient() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  if (authLoading || (user && kycStatus === null)) {
+  if (authLoading || (user && identityStatus === null)) {
     return (
       <div className="min-h-screen flex flex-col bg-white text-[#0F1E36]">
         <Navbar />
@@ -375,7 +377,7 @@ export default function PublishCarPageClient() {
     );
   }
 
-  if (kycStatus !== null && kycStatus !== 'approved') {
+  if (identityStatus !== null && identityStatus !== 'approved') {
     return (
       <div className="min-h-screen flex flex-col bg-white text-[#0F1E36]">
         <Navbar />
@@ -385,23 +387,23 @@ export default function PublishCarPageClient() {
               <ShieldCheck className="w-6 h-6" aria-hidden="true" />
             </div>
             <h1 className="mt-5 font-display text-2xl sm:text-3xl font-bold tracking-tight text-[#0F1E36]">
-              {kycStatus === 'pending_review'
-                ? 'Tu validación de identidad está en revisión'
-                : 'Valida tu identidad antes de publicar un carro'}
+              {identityStatus === 'pending_review'
+                ? 'Tu Validación de Identidad (Nivel 1) está en revisión'
+                : 'Completa tu Validación de Identidad (Nivel 1) para publicar'}
             </h1>
             <p className="mt-3 text-sm sm:text-base text-[#64748B] leading-relaxed">
-              {kycStatus === 'pending_review'
-                ? 'Ya recibimos tus documentos KYC. En cuanto un administrador apruebe tu identidad, se habilitará el registro de vehículos.'
-                : kycStatus === 'rejected'
-                  ? `Tu validación fue observada: ${kycReason ?? 'corrige tus documentos en Mi perfil para continuar.'}`
-                  : 'Primero debes completar la validación de correo y tu expediente de identidad (KYC) en Mi perfil.'}
+              {identityStatus === 'pending_review'
+                ? 'Ya recibimos tu Cédula y Selfie en vivo. En cuanto un administrador apruebe tu Nivel 1, podrás publicar tus vehículos (no necesitas licencia ni certificado médico).'
+                : identityStatus === 'rejected'
+                  ? `Tu Validación de Identidad (Nivel 1) fue observada: ${identityReason ?? 'corrige tus recaudos en Mi perfil para continuar.'}`
+                  : 'Para publicar tu carro solo necesitas completar la Etapa 1 (Nivel 1): Cédula/Pasaporte + Selfie en vivo con cámara. Sin licencia ni certificado médico.'}
             </p>
             <div className="mt-7 flex justify-center">
               <Link
-                href="/perfil"
+                href="/perfil#nivel-1"
                 className="min-h-[46px] px-6 py-3 rounded-xl bg-[#00B4D8] hover:bg-[#00A2C4] text-[#0F1E36] text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors"
               >
-                <span>Ir a Mi perfil</span>
+                <span>Completar Nivel 1 en Mi perfil</span>
                 <ArrowRight className="w-4 h-4" aria-hidden="true" />
               </Link>
             </div>
@@ -916,31 +918,21 @@ export default function PublishCarPageClient() {
                         htmlFor="host-phone"
                         className="block text-xs font-medium text-[#0F1E36]"
                       >
-                        Teléfono / WhatsApp (verificado)
+                        Teléfono / WhatsApp de contacto
                       </label>
                       <input
                         id="host-phone"
                         type="tel"
-                        readOnly
                         value={form.hostPhone}
-                        placeholder="Sin número validado aún"
-                        className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] font-medium bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg cursor-not-allowed tabular-nums focus:outline-none"
+                        onChange={(e) =>
+                          setForm({ ...form, hostPhone: e.target.value })
+                        }
+                        placeholder="Ej. +58 412 555 1234"
+                        className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] font-medium bg-white border border-[#CBD5E1] rounded-lg tabular-nums focus:outline-none focus:border-[#2B4C7E]"
                       />
-                      {form.hostPhone.replace(/\D/g, '').length >= 7 ? (
-                        <p className="mt-1 text-[11px] text-[#64748B]">
-                          Cargado automáticamente desde tu teléfono validado en el perfil.
-                        </p>
-                      ) : (
-                        <div className="mt-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-800 flex flex-wrap items-center justify-between gap-2">
-                          <span>Debes validar tu número de teléfono en tu perfil antes de publicar.</span>
-                          <Link
-                            href="/perfil?tab=identidad"
-                            className="font-semibold text-[#0F1E36] underline hover:text-[#2B4C7E]"
-                          >
-                            Validar teléfono →
-                          </Link>
-                        </div>
-                      )}
+                      <p className="mt-1 text-[11px] text-[#64748B]">
+                        Se comparte únicamente con el conductor al confirmarse el pago de la reserva.
+                      </p>
                       {errors.hostPhone && (
                         <p role="alert" className="mt-1 text-xs text-red-700">
                           {errors.hostPhone}

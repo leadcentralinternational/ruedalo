@@ -38,6 +38,7 @@ import {
   getInitials,
   getProviderLabel,
   getStatusLabel,
+  type SelfieCaptureMetadata,
   type UserRole,
 } from '@/lib/auth-verification';
 
@@ -49,6 +50,7 @@ interface DbKycDoc {
   storage_path: string;
   status: string;
   reviewer_note: string | null;
+  metadata_json?: SelfieCaptureMetadata | null;
   created_at: string;
 }
 
@@ -125,9 +127,9 @@ export default function ProfilePageClient() {
     updateProfile,
     signOut,
     submitIdentityDocument,
+    submitIdentitySelfie,
     submitDriverLicense,
-    submitMedicalSelfie,
-    verifyPhone,
+    submitMedicalCert,
   } = useAuthStore();
   const { lastEventTick } = useNotifications();
 
@@ -150,6 +152,8 @@ export default function ProfilePageClient() {
   const [dbClient, setDbClient] = useState<DbClientKycSnapshot | null>(null);
   const [dbKycStatus, setDbKycStatus] = useState<string>('not_submitted');
   const [dbKycReason, setDbKycReason] = useState<string | null>(null);
+  const [dbIdentityStatus, setDbIdentityStatus] = useState<string>('not_submitted');
+  const [dbDrivingStatus, setDbDrivingStatus] = useState<string>('not_submitted');
   const [dbKycDocs, setDbKycDocs] = useState<DbKycDoc[]>([]);
   const [myVehicles, setMyVehicles] = useState<DbMyVehicle[]>([]);
   const [myVehicleDocs, setMyVehicleDocs] = useState<Record<string, DbVehicleDoc[]>>({});
@@ -187,13 +191,13 @@ export default function ProfilePageClient() {
         supabase
           .from('clients')
           .select(
-            'kyc_status, kyc_rejection_reason, first_name, last_name, full_name, phone_whatsapp, birth_date, national_id_type, national_id_number, national_id_expires_at, driver_license_number, driver_license_grade, driver_license_expires_at, medical_cert_expires_at, payout_method_json'
+            'kyc_status, kyc_rejection_reason, identity_status, identity_rejection_reason, driving_status, driving_rejection_reason, first_name, last_name, full_name, phone_whatsapp, birth_date, national_id_type, national_id_number, national_id_expires_at, driver_license_number, driver_license_grade, driver_license_expires_at, medical_cert_number, medical_cert_expires_at, payout_method_json'
           )
           .eq('id', user.id)
           .maybeSingle(),
         supabase
           .from('kyc_documents')
-          .select('id, doc_type, storage_path, status, reviewer_note, created_at')
+          .select('id, doc_type, storage_path, status, reviewer_note, metadata_json, created_at')
           .eq('user_id', user.id)
           .order('created_at', { ascending: false }),
         supabase
@@ -234,6 +238,8 @@ export default function ProfilePageClient() {
         setDbClient(p as DbClientKycSnapshot);
         setDbKycStatus(p.kyc_status ?? 'not_submitted');
         setDbKycReason(p.kyc_rejection_reason ?? null);
+        setDbIdentityStatus(p.identity_status ?? 'not_submitted');
+        setDbDrivingStatus(p.driving_status ?? 'not_submitted');
         if (p.first_name) setEditFirstName((prev) => prev ?? p.first_name);
         if (p.last_name) setEditLastName((prev) => prev ?? p.last_name);
         if (p.phone_whatsapp) setEditPhone((prev) => prev ?? p.phone_whatsapp);
@@ -356,6 +362,10 @@ export default function ProfilePageClient() {
     acc[doc.doc_type] = cleaned || rawName;
     return acc;
   }, {});
+  const dbDocMetadata = dbKycDocs.reduce<Record<string, SelfieCaptureMetadata | null>>((acc, doc) => {
+    acc[doc.doc_type] = (doc.metadata_json as SelfieCaptureMetadata | null | undefined) ?? null;
+    return acc;
+  }, {});
   const pendingDbDocs = dbKycDocs.filter((d) => d.status === 'pending_review');
   const rejectedDbDocs = dbKycDocs.filter((d) => d.status === 'rejected');
 
@@ -368,7 +378,11 @@ export default function ProfilePageClient() {
     }
     if (typeof window === 'undefined') return;
     const hash = window.location.hash;
-    const targetId = docQuery ? `doc-${docQuery}` : hash.startsWith('#doc-') ? hash.slice(1) : null;
+    const targetId = docQuery
+      ? `doc-${docQuery}`
+      : hash.startsWith('#doc-') || hash === '#nivel-1' || hash === '#nivel-2'
+        ? hash.slice(1)
+        : null;
     if (targetId) {
       setActiveTab('identidad');
       setTimeout(() => {
@@ -530,20 +544,21 @@ export default function ProfilePageClient() {
     }
   };
 
-  const hasVerifiedPhoneInDb = Boolean(
-    dbClient?.phone_whatsapp && dbClient.phone_whatsapp.replace(/\D/g, '').length >= 7
-  );
   const effectiveIdentityCompleted = [
-    hasVerifiedPhoneInDb,
-    dbKycStatus === 'approved' ||
+    dbIdentityStatus === 'approved' ||
       dbDocStatuses['id_front'] === 'approved' ||
       dbDocStatuses['id_front'] === 'pending_review',
-    dbKycStatus === 'approved' ||
-      dbDocStatuses['license_front'] === 'approved' ||
-      dbDocStatuses['license_front'] === 'pending_review',
-    dbKycStatus === 'approved' ||
+    dbIdentityStatus === 'approved' ||
       dbDocStatuses['selfie_with_id'] === 'approved' ||
       dbDocStatuses['selfie_with_id'] === 'pending_review',
+    dbDrivingStatus === 'approved' ||
+      ((dbDocStatuses['license_front'] === 'approved' ||
+        dbDocStatuses['license_front'] === 'pending_review') &&
+        (dbDocStatuses['license_back'] === 'approved' ||
+          dbDocStatuses['license_back'] === 'pending_review')),
+    dbDrivingStatus === 'approved' ||
+      dbDocStatuses['medical_cert'] === 'approved' ||
+      dbDocStatuses['medical_cert'] === 'pending_review',
   ].filter(Boolean).length;
 
   const handleSaveProfile = async (e: React.FormEvent) => {
@@ -601,14 +616,25 @@ export default function ProfilePageClient() {
                   <span>Acceso con {getProviderLabel(user.provider)}</span>
                   <span aria-hidden="true">·</span>
                   <span>
-                    Identidad:{' '}
-                    {dbKycStatus === 'approved'
-                      ? 'Verificado'
-                      : dbKycStatus === 'rejected'
-                        ? 'Requiere corrección'
-                        : dbKycStatus === 'pending_review'
-                          ? 'En revisión (< 24 h)'
-                          : getStatusLabel(identityProgress.overallStatus)}
+                    Nivel 1 (Identidad):{' '}
+                    {dbIdentityStatus === 'approved'
+                      ? 'Aprobado'
+                      : dbIdentityStatus === 'rejected'
+                        ? 'Requiere ajuste'
+                        : dbIdentityStatus === 'pending_review'
+                          ? 'En revisión'
+                          : 'Pendiente'}
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span>
+                    Nivel 2 (Conducción):{' '}
+                    {dbDrivingStatus === 'approved'
+                      ? 'Aprobado'
+                      : dbDrivingStatus === 'rejected'
+                        ? 'Requiere ajuste'
+                        : dbDrivingStatus === 'pending_review'
+                          ? 'En revisión'
+                          : 'Pendiente'}
                   </span>
                 </p>
               </div>
@@ -627,22 +653,45 @@ export default function ProfilePageClient() {
             </button>
           </div>
 
-          {/* Live DB Validation Status Banner */}
-          {dbKycStatus === 'approved' && (
-            <div className="mt-6 rounded-xl border border-[#00B4D8]/40 bg-[#F0FDFA] p-4 flex items-start gap-3">
-              <CheckCircle2 className="w-5 h-5 text-[#0086A8] shrink-0 mt-0.5" aria-hidden="true" />
+          {/* Live DB Validation Status Banner (2 stages) */}
+          {dbIdentityStatus === 'approved' && dbDrivingStatus === 'approved' && (
+            <div className="mt-6 rounded-xl border border-emerald-200 bg-emerald-50/70 p-4 flex items-start gap-3">
+              <CheckCircle2 className="w-5 h-5 text-emerald-700 shrink-0 mt-0.5" aria-hidden="true" />
               <div>
                 <p className="text-sm font-bold text-[#0F1E36]">
-                  ¡Felicidades! Tu validación ha sido creada y aprobada con éxito.
+                  ¡Felicidades! Validación completa (Nivel 1 y Nivel 2 aprobados).
                 </p>
-                <p className="text-xs text-[#64748B] mt-0.5">
-                  Ya puedes alquilar vehículos y publicar tus propios carros en RUEDALO.
+                <p className="text-xs text-[#475569] mt-0.5">
+                  Ya estás habilitado tanto para publicar tus vehículos como para alquilar en RUEDALO.
                 </p>
               </div>
             </div>
           )}
 
-          {dbKycStatus === 'pending_review' && pendingDbDocs.length > 0 && (
+          {dbIdentityStatus === 'approved' && dbDrivingStatus !== 'approved' && (
+            <div className="mt-6 rounded-xl border border-[#00B4D8]/40 bg-[#F0FDFA] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <CheckCircle2 className="w-5 h-5 text-[#0086A8] shrink-0 mt-0.5" aria-hidden="true" />
+                <div>
+                  <p className="text-sm font-bold text-[#0F1E36]">
+                    ¡Nivel 1 (Identidad) aprobado! Ya puedes publicar tu vehículo.
+                  </p>
+                  <p className="text-xs text-[#64748B] mt-0.5">
+                    Cuando desees alquilar un carro, completa la Etapa 2 (Licencia y Certificado médico) abajo.
+                  </p>
+                </div>
+              </div>
+              <Link
+                href="/publicar"
+                className="min-h-[38px] px-4 py-2 rounded-lg bg-[#0F1E36] hover:bg-[#2B4C7E] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0"
+              >
+                <span>Publicar mi carro</span>
+                <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+              </Link>
+            </div>
+          )}
+
+          {pendingDbDocs.length > 0 && (
             <div className="mt-6 rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] p-4 space-y-2">
               <div className="flex items-center gap-2 text-sm font-semibold text-[#2B4C7E]">
                 <Clock className="w-4 h-4 shrink-0" aria-hidden="true" />
@@ -660,7 +709,7 @@ export default function ProfilePageClient() {
             </div>
           )}
 
-          {(dbKycStatus === 'rejected' || rejectedDbDocs.length > 0) && (
+          {(dbIdentityStatus === 'rejected' || dbDrivingStatus === 'rejected' || rejectedDbDocs.length > 0) && (
             <div className="mt-6 rounded-xl border border-red-200 bg-red-50 p-4 text-xs text-red-700 space-y-1.5">
               <p className="font-bold text-red-800">
                 Documentos que requieren actualización:
@@ -752,15 +801,17 @@ export default function ProfilePageClient() {
               <IdentityVerificationSection
                 identity={identity}
                 dbClient={dbClient}
-                dbKycStatus={dbKycStatus}
+                dbIdentityStatus={dbIdentityStatus}
+                dbDrivingStatus={dbDrivingStatus}
                 dbDocStatuses={dbDocStatuses}
                 dbDocNotes={dbDocNotes}
                 dbDocFiles={dbDocFiles}
+                dbDocMetadata={dbDocMetadata}
                 onDocumentUploaded={() => setReloadTick((t) => t + 1)}
-                onVerifyPhone={verifyPhone}
                 onSubmitDocument={submitIdentityDocument}
+                onSubmitSelfie={submitIdentitySelfie}
                 onSubmitLicense={submitDriverLicense}
-                onSubmitMedicalSelfie={submitMedicalSelfie}
+                onSubmitMedicalCert={submitMedicalCert}
               />
             )}
 
