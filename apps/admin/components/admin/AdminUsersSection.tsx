@@ -56,7 +56,12 @@ interface UserDetailPayload {
     driverLicenseNumber: string | null;
     driverLicenseGrade: string | null;
     driverLicenseExpiresAt: string | null;
+    medicalCertNumber?: string | null;
     medicalCertExpiresAt: string | null;
+    identityStatus?: string;
+    identityRejectionReason?: string | null;
+    drivingStatus?: string;
+    drivingRejectionReason?: string | null;
     kycStatus: string;
     kycRejectionReason: string | null;
     isSuspended: boolean;
@@ -83,10 +88,17 @@ interface UserDetailPayload {
   kycDocuments: {
     id: string;
     docType: string;
+    stage?: 'nivel_1' | 'nivel_2';
     label: string;
     status: string;
     expiresAt: string | null;
     reviewerNote: string | null;
+    metadata?: {
+      capture_source?: string;
+      captured_at_local?: string;
+      timezone?: string;
+      camera_label?: string;
+    } | null;
     storagePath: string;
     fileName: string;
     createdAt: string;
@@ -655,11 +667,32 @@ export default function AdminUsersSection({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="font-display text-base font-bold text-[#0F1E36] flex items-center gap-2">
                   <FileText className="w-4 h-4 text-[#2B4C7E]" aria-hidden="true" />
-                  <span>Validaciones de identidad (KYC)</span>
+                  <span>Validaciones en 2 etapas (Nivel 1 Identidad · Nivel 2 Conducción)</span>
                 </h2>
-                <span className="text-xs font-mono text-[#64748B]">
-                  Estado KYC: <strong className="text-[#0F1E36]">{detail.profile.kycStatus}</strong>
-                </span>
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <span
+                    className={`px-2.5 py-0.5 rounded-full border font-semibold ${
+                      detail.profile.identityStatus === 'approved'
+                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                        : detail.profile.identityStatus === 'rejected'
+                          ? 'bg-red-50 text-red-700 border-red-200'
+                          : 'bg-slate-100 text-slate-700 border-slate-200'
+                    }`}
+                  >
+                    N1 Identidad: {detail.profile.identityStatus ?? detail.profile.kycStatus}
+                  </span>
+                  <span
+                    className={`px-2.5 py-0.5 rounded-full border font-semibold ${
+                      detail.profile.drivingStatus === 'approved'
+                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                        : detail.profile.drivingStatus === 'rejected'
+                          ? 'bg-red-50 text-red-700 border-red-200'
+                          : 'bg-slate-100 text-slate-700 border-slate-200'
+                    }`}
+                  >
+                    N2 Conducción: {detail.profile.drivingStatus ?? detail.profile.kycStatus}
+                  </span>
+                </div>
               </div>
 
               {detail.profile.kycRejectionReason && (
@@ -687,7 +720,20 @@ export default function AdminUsersSection({
                     <tbody className="divide-y divide-[#E2E8F0]">
                       {detail.kycDocuments.map((doc) => (
                         <tr key={doc.id}>
-                          <td className="py-3 px-3 font-semibold text-[#0F1E36]">{doc.label}</td>
+                          <td className="py-3 px-3">
+                            <p className="font-semibold text-[#0F1E36]">
+                              {doc.label}{' '}
+                              <span className="ml-1 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[#F1F5F9] text-[#475569]">
+                                {doc.stage === 'nivel_1' ? 'Nivel 1' : 'Nivel 2'}
+                              </span>
+                            </p>
+                            {doc.metadata?.capture_source === 'live_camera' && (
+                              <p className="text-[11px] text-[#0086A8] font-mono mt-0.5">
+                                Captura en vivo · {doc.metadata.captured_at_local}
+                                {doc.metadata.timezone ? ` (${doc.metadata.timezone})` : ''}
+                              </p>
+                            )}
+                          </td>
                           <td className="py-3 px-3">
                             <span
                               className={`px-2 py-0.5 rounded-full border text-[11px] font-semibold ${

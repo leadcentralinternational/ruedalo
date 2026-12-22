@@ -60,7 +60,8 @@ export default function VehicleBookingModal({
   onConfirmBooking,
 }: VehicleBookingModalProps) {
   const { user } = useAuthStore();
-  const [kycStatus, setKycStatus] = useState<string | null>(null);
+  const [identityStatus, setIdentityStatus] = useState<string | null>(null);
+  const [drivingStatus, setDrivingStatus] = useState<string | null>(null);
   const [startDate, setStartDate] = useState(initialStartDate);
   const [endDate, setEndDate] = useState(initialEndDate);
   const [protectionPlan, setProtectionPlan] =
@@ -194,7 +195,8 @@ export default function VehicleBookingModal({
 
   useEffect(() => {
     if (!user?.id) {
-      setKycStatus(null);
+      setIdentityStatus(null);
+      setDrivingStatus(null);
       return;
     }
     setDriverName((prev) => prev || user.fullName);
@@ -208,7 +210,9 @@ export default function VehicleBookingModal({
         Promise.all([
           supabase
             .from('clients')
-            .select('kyc_status, full_name, phone_whatsapp, driver_license_number')
+            .select(
+              'identity_status, driving_status, kyc_status, full_name, phone_whatsapp, driver_license_number'
+            )
             .eq('id', user.id)
             .maybeSingle(),
           supabase
@@ -226,7 +230,8 @@ export default function VehicleBookingModal({
       .then(([profRes, methodsRes, settingsRes]) => {
       if (!active) return;
       const clientProfile = profRes.data;
-      setKycStatus(clientProfile?.kyc_status ?? 'not_submitted');
+      setIdentityStatus(clientProfile?.identity_status ?? 'not_submitted');
+      setDrivingStatus(clientProfile?.driving_status ?? 'not_submitted');
       if (clientProfile?.full_name) setDriverName((prev) => prev || clientProfile.full_name);
       if (clientProfile?.phone_whatsapp) setDriverPhone((prev) => prev || clientProfile.phone_whatsapp);
       if (clientProfile?.driver_license_number) {
@@ -504,11 +509,11 @@ export default function VehicleBookingModal({
               </Link>
             </div>
           </div>
-        ) : user && kycStatus === null ? (
+        ) : user && (identityStatus === null || drivingStatus === null) ? (
           <div className="p-10 text-center text-sm text-[#64748B]">
-            Verificando estado de identidad...
+            Verificando estado de identidad y conducción...
           </div>
-        ) : !user || kycStatus !== 'approved' ? (
+        ) : !user || identityStatus !== 'approved' || drivingStatus !== 'approved' ? (
           <div className="p-6 sm:p-10 max-w-lg mx-auto text-center space-y-4">
             <div className="w-12 h-12 rounded-2xl bg-[#F8FAFC] border border-[#E2E8F0] flex items-center justify-center mx-auto text-[#2B4C7E]">
               <ShieldCheck className="w-6 h-6" aria-hidden="true" />
@@ -516,12 +521,18 @@ export default function VehicleBookingModal({
             <h3 className="font-display text-xl font-bold text-[#0F1E36]">
               {!user
                 ? 'Inicia sesión para alquilar este vehículo'
-                : 'Validación de identidad requerida (KYC)'}
+                : identityStatus === 'approved'
+                  ? 'Validación de Conducción requerida (Nivel 2)'
+                  : 'Validación de Identidad y Conducción requerida'}
             </h3>
             <p className="text-sm text-[#64748B] leading-relaxed">
               {!user
-                ? 'Para solicitar un alquiler en RUEDALO debes iniciar sesión (con Google o tu correo) y completar tu verificación de identidad.'
-                : 'Tu cuenta aún no tiene la validación de identidad aprobada. Sube tus documentos en Mi Perfil o espera la aprobación del administrador para poder reservar.'}
+                ? 'Para solicitar un alquiler en RUEDALO debes iniciar sesión (con Google o tu correo) y completar tu verificación de Identidad (Nivel 1) y Conducción (Nivel 2).'
+                : identityStatus === 'approved'
+                  ? drivingStatus === 'pending_review'
+                    ? 'Ya tienes aprobado el Nivel 1 (Identidad) y tus documentos de conducción (Nivel 2) están en revisión. Apenas un administrador los apruebe podrás reservar.'
+                    : 'Ya tienes aprobado el Nivel 1 (Identidad) para publicar vehículos, pero para alquilar necesitas completar la Etapa 2 (Nivel 2): Licencia de conducir (ambos lados) y Certificado médico vial.'
+                  : 'Para alquilar vehículos debes aprobar tanto la Etapa 1 (Identidad: Cédula + Selfie en vivo) como la Etapa 2 (Conducción: Licencia vigente y Certificado médico vial) en Mi Perfil.'}
             </p>
             <div className="pt-2 flex flex-col sm:flex-row justify-center gap-3">
               {!user ? (
@@ -543,11 +554,13 @@ export default function VehicleBookingModal({
                 </>
               ) : (
                 <Link
-                  href="/perfil"
+                  href={identityStatus === 'approved' ? '/perfil#nivel-2' : '/perfil#nivel-1'}
                   onClick={onClose}
                   className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[#00B4D8] hover:bg-[#00A2C4] text-[#0F1E36] text-sm font-semibold inline-flex items-center justify-center"
                 >
-                  Ir a Mi perfil / Validación
+                  {identityStatus === 'approved'
+                    ? 'Completar Nivel 2 (Conducción)'
+                    : 'Ir a Mi perfil / Validación'}
                 </Link>
               )}
             </div>

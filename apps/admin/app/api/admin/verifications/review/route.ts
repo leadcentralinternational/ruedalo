@@ -10,7 +10,7 @@ export async function POST(request: Request) {
 
     const body = (await request.json()) as {
       itemId?: string;
-      kind?: 'identidad' | 'vehiculo';
+      kind?: 'identidad' | 'conduccion' | 'vehiculo';
       decision?: 'verificado' | 'rechazado';
       reviewerNote?: string;
       documentId?: string;
@@ -20,7 +20,7 @@ export async function POST(request: Request) {
 
     if (
       !body.itemId ||
-      (body.kind !== 'identidad' && body.kind !== 'vehiculo') ||
+      (body.kind !== 'identidad' && body.kind !== 'conduccion' && body.kind !== 'vehiculo') ||
       (body.decision !== 'verificado' && body.decision !== 'rechazado')
     ) {
       return NextResponse.json({ ok: false, error: 'Datos o parámetros inválidos' }, { status: 400 });
@@ -39,7 +39,36 @@ export async function POST(request: Request) {
     const approved = body.decision === 'verificado';
     const now = new Date().toISOString();
 
-    if (body.kind === 'identidad') {
+    if (body.kind === 'identidad' || body.kind === 'conduccion') {
+      const clientId = body.itemId.replace(/^driving:/, '');
+      const isLevel1 = body.kind === 'identidad';
+      const stageDocTypes = isLevel1
+        ? ['id_front', 'id_back', 'selfie_with_id']
+        : ['license_front', 'license_back', 'medical_cert'];
+      const requiredDocs = isLevel1
+        ? ['id_front', 'selfie_with_id']
+        : ['license_front', 'license_back', 'medical_cert'];
+
+      const computeAggregateStatus = (l1: string, l2: string) => {
+        if (l1 === 'rejected' || l2 === 'rejected') return 'rejected';
+        if (l1 === 'approved' && l2 === 'approved') return 'approved';
+        if (
+          l1 === 'pending_review' ||
+          l1 === 'approved' ||
+          l2 === 'pending_review' ||
+          l2 === 'approved'
+        ) {
+          return 'pending_review';
+        }
+        return 'not_submitted';
+      };
+
+      const { data: currClient } = await adminClient
+        .from('clients')
+        .select('identity_status, identity_rejection_reason, driving_status, driving_rejection_reason')
+        .eq('id', clientId)
+        .maybeSingle();
+
       if (body.documentId) {
         const { data: updatedDoc, error: docErr } = await adminClient
           .from('kyc_documents')
@@ -50,7 +79,7 @@ export async function POST(request: Request) {
             reviewed_at: now,
           })
           .eq('id', body.documentId)
-          .eq('user_id', body.itemId)
+          .eq('user_id', clientId)
           .select('doc_type')
           .maybeSingle();
 
@@ -61,7 +90,8 @@ export async function POST(request: Request) {
         const { data: allDocs } = await adminClient
           .from('kyc_documents')
           .select('doc_type, status, created_at')
-          .eq('user_id', body.itemId)
+          .eq('user_id', clientId)
+          .in('doc_type', stageDocTypes)
           .order('created_at', { ascending: false });
 
         const latestByType = new Map<string, string>();
@@ -72,25 +102,44 @@ export async function POST(request: Request) {
         }
         const statuses = Array.from(latestByType.values());
         const hasRejected = statuses.includes('rejected');
-        const requiredDocs = ['id_front', 'license_front', 'selfie_with_id'];
         const allApproved = requiredDocs.every((req) => latestByType.get(req) === 'approved');
 
-        const nextClientStatus = hasRejected
+        const nextStageStatus = hasRejected
           ? 'rejected'
           : allApproved
             ? 'approved'
             : 'pending_review';
 
+        const nextL1 = isLevel1 ? nextStageStatus : (currClient?.identity_status ?? 'not_submitted');
+        const nextL2 = isLevel1 ? (currClient?.driving_status ?? 'not_submitted') : nextStageStatus;
+        const nextAgg = computeAggregateStatus(nextL1, nextL2);
+
+        const clientUpdate: Record<string, unknown> = {
+          kyc_status: nextAgg,
+          updated_at: now,
+        };
+        if (isLevel1) {
+          clientUpdate.identity_status = nextStageStatus;
+          clientUpdate.identity_rejection_reason = hasRejected
+            ? body.reviewerNote ?? 'Uno o más recaudos de Identidad requieren corrección.'
+            : null;
+        } else {
+          clientUpdate.driving_status = nextStageStatus;
+          clientUpdate.driving_rejection_reason = hasRejected
+            ? body.reviewerNote ?? 'Uno o más recaudos de Conducción requieren corrección.'
+            : null;
+        }
+        clientUpdate.kyc_rejection_reason =
+          nextL1 === 'rejected'
+            ? (clientUpdate.identity_rejection_reason ?? currClient?.identity_rejection_reason ?? null)
+            : nextL2 === 'rejected'
+              ? (clientUpdate.driving_rejection_reason ?? currClient?.driving_rejection_reason ?? null)
+              : null;
+
         const { error: clientErr } = await adminClient
           .from('clients')
-          .update({
-            kyc_status: nextClientStatus,
-            kyc_rejection_reason: hasRejected
-              ? body.reviewerNote ?? 'Uno o más documentos requieren corrección.'
-              : null,
-            updated_at: now,
-          })
-          .eq('id', body.itemId);
+          .update(clientUpdate)
+          .eq('id', clientId);
 
         if (clientErr) {
           return NextResponse.json({ ok: false, error: clientErr.message }, { status: 500 });
@@ -99,32 +148,39 @@ export async function POST(request: Request) {
         if (!approved) {
           const docLabel = getDocTypeLabel(updatedDoc?.doc_type ?? 'documento');
           await adminClient.from('notifications').insert({
-            user_id: body.itemId,
+            user_id: clientId,
             type: 'kyc_rejected',
-            title: `Actualización requerida: ${docLabel}`,
+            title: `Actualización requerida (${isLevel1 ? 'Nivel 1' : 'Nivel 2'}): ${docLabel}`,
             body: body.reviewerNote ?? 'Por favor vuelve a subir este documento en Mi Perfil.',
             link_url: updatedDoc?.doc_type
               ? `/perfil?doc=${updatedDoc.doc_type}#doc-${updatedDoc.doc_type}`
-              : '/perfil',
+              : isLevel1
+                ? '/perfil#nivel-1'
+                : '/perfil#nivel-2',
           });
-        } else if (nextClientStatus === 'approved') {
+        } else if (nextStageStatus === 'approved') {
           await adminClient.from('notifications').insert({
-            user_id: body.itemId,
+            user_id: clientId,
             type: 'kyc_approved',
-            title: '¡Felicidades! Validación aprobada',
-            body: '¡Felicidades! Todos tus documentos han sido aprobados. Ya puedes reservar o publicar vehículos.',
-            link_url: '/perfil',
+            title: isLevel1
+              ? '¡Nivel 1 (Identidad) aprobado!'
+              : '¡Nivel 2 (Conducción) aprobado!',
+            body: isLevel1
+              ? 'Tu identidad fue verificada. Ya puedes publicar tus vehículos en RUEDALO. Completa Nivel 2 cuando desees alquilar.'
+              : 'Tu licencia y certificado médico fueron aprobados. Ya estás habilitado para alquilar vehículos en RUEDALO.',
+            link_url: isLevel1 ? '/publicar' : '/explorar',
           });
         }
 
-        return NextResponse.json({ ok: true, status: nextClientStatus });
+        return NextResponse.json({ ok: true, status: nextStageStatus });
       }
 
-      // Revisión global KYC: actualiza solo la última versión de cada doc_type
+      // Revisión global de la etapa seleccionada: actualiza solo la última versión de cada doc_type de esa etapa
       const { data: latestDocs } = await adminClient
         .from('kyc_documents')
         .select('id, doc_type, created_at')
-        .eq('user_id', body.itemId)
+        .eq('user_id', clientId)
+        .in('doc_type', stageDocTypes)
         .order('created_at', { ascending: false });
 
       const latestIds: string[] = [];
@@ -148,32 +204,67 @@ export async function POST(request: Request) {
           .in('id', latestIds);
       }
 
+      const nextStageStatus = approved ? 'approved' : 'rejected';
+      const nextL1 = isLevel1 ? nextStageStatus : (currClient?.identity_status ?? 'not_submitted');
+      const nextL2 = isLevel1 ? (currClient?.driving_status ?? 'not_submitted') : nextStageStatus;
+      const nextAgg = computeAggregateStatus(nextL1, nextL2);
+
+      const clientUpdate: Record<string, unknown> = {
+        kyc_status: nextAgg,
+        updated_at: now,
+      };
+      if (isLevel1) {
+        clientUpdate.identity_status = nextStageStatus;
+        clientUpdate.identity_rejection_reason = approved
+          ? null
+          : body.reviewerNote ?? 'Documentación de Identidad rechazada.';
+      } else {
+        clientUpdate.driving_status = nextStageStatus;
+        clientUpdate.driving_rejection_reason = approved
+          ? null
+          : body.reviewerNote ?? 'Documentación de Conducción rechazada.';
+      }
+      clientUpdate.kyc_rejection_reason =
+        nextL1 === 'rejected'
+          ? (clientUpdate.identity_rejection_reason ?? currClient?.identity_rejection_reason ?? null)
+          : nextL2 === 'rejected'
+            ? (clientUpdate.driving_rejection_reason ?? currClient?.driving_rejection_reason ?? null)
+            : null;
+
       const { error: clientErr } = await adminClient
         .from('clients')
-        .update({
-          kyc_status: approved ? 'approved' : 'rejected',
-          kyc_rejection_reason: approved ? null : body.reviewerNote ?? 'Documentación rechazada.',
-          updated_at: now,
-        })
-        .eq('id', body.itemId);
+        .update(clientUpdate)
+        .eq('id', clientId);
 
       if (clientErr) {
         return NextResponse.json({ ok: false, error: clientErr.message }, { status: 500 });
       }
 
       await adminClient.from('notifications').insert({
-        user_id: body.itemId,
+        user_id: clientId,
         type: approved ? 'kyc_approved' : 'kyc_rejected',
         title: approved
-          ? '¡Felicidades! Validación aprobada'
-          : 'Tu validación de identidad requiere ajustes',
+          ? isLevel1
+            ? '¡Nivel 1 (Identidad) aprobado!'
+            : '¡Nivel 2 (Conducción) aprobado!'
+          : isLevel1
+            ? 'Tu Validación de Identidad (Nivel 1) requiere ajustes'
+            : 'Tu Validación de Conducción (Nivel 2) requiere ajustes',
         body: approved
-          ? '¡Felicidades! Tu validación ha sido creada y aprobada con éxito. Ya puedes reservar o publicar vehículos.'
+          ? isLevel1
+            ? 'Tu identidad fue verificada. Ya puedes publicar tus vehículos en RUEDALO. Completa Nivel 2 cuando desees alquilar.'
+            : 'Tu licencia y certificado médico fueron aprobados. Ya puedes alquilar vehículos en RUEDALO.'
           : body.reviewerNote ?? 'Revisa tus documentos en Mi Perfil.',
-        link_url: '/perfil',
+        link_url: approved
+          ? isLevel1
+            ? '/publicar'
+            : '/explorar'
+          : isLevel1
+            ? '/perfil#nivel-1'
+            : '/perfil#nivel-2',
       });
 
-      return NextResponse.json({ ok: true, status: approved ? 'approved' : 'rejected' });
+      return NextResponse.json({ ok: true, status: nextStageStatus });
     }
 
     // kind === 'vehiculo'

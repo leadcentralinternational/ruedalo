@@ -117,6 +117,8 @@ export async function GET() {
         city: c.city ?? 'Venezuela',
         role: c.user_mode ?? 'ambos',
         kycStatus: mapKycStatus(c.kyc_status),
+        identityStatus: mapKycStatus(c.identity_status),
+        drivingStatus: mapKycStatus(c.driving_status),
         accountStatus: c.is_suspended ? 'Suspendida' : 'Activa',
         tripsCompleted: paidBookings.filter((b) => b.status === 'completed' || b.status === 'closed').length,
         vehiclesCount: hostVehicles.length,
@@ -202,11 +204,18 @@ export async function GET() {
       };
     });
 
+    const LEVEL1_DOC_TYPES = new Set(['id_front', 'id_back', 'selfie_with_id']);
+    const LEVEL2_DOC_TYPES = new Set(['license_front', 'license_back', 'medical_cert']);
+
     const identityVerifications: KycReviewItem[] = clients
-      .filter((c) => c.kyc_status !== 'not_submitted' || kycDocs.some((d) => d.user_id === c.id))
+      .filter(
+        (c) =>
+          (c.identity_status && c.identity_status !== 'not_submitted') ||
+          kycDocs.some((d) => d.user_id === c.id && LEVEL1_DOC_TYPES.has(d.doc_type))
+      )
       .map((c) => {
         const userDocs = kycDocs
-          .filter((d) => d.user_id === c.id)
+          .filter((d) => d.user_id === c.id && LEVEL1_DOC_TYPES.has(d.doc_type))
           .sort((a, b) => String(b.created_at ?? '').localeCompare(String(a.created_at ?? '')));
         const latestByType = new Map<string, (typeof userDocs)[number]>();
         for (const doc of userDocs) {
@@ -215,24 +224,76 @@ export async function GET() {
           }
         }
         const docs = Array.from(latestByType.values());
+        const fullName =
+          [c.first_name, c.last_name].filter(Boolean).join(' ').trim() || c.full_name || 'Usuario';
         return {
           id: c.id,
+          entityId: c.id,
           kind: 'identidad',
-          applicantName:
-            [c.first_name, c.last_name].filter(Boolean).join(' ').trim() || c.full_name || 'Usuario',
+          applicantName: fullName,
           applicantEmail: emailById.get(c.id) ?? '',
           city: c.city ?? 'Venezuela',
-          roleLabel: c.user_mode ?? 'ambos',
-          subjectTitle: `KYC · ${c.full_name || emailById.get(c.id) || 'Usuario'}`,
+          roleLabel: 'Nivel 1 · Publicar carros',
+          subjectTitle: `Nivel 1 (Identidad) · ${fullName}`,
           documentCode: `${c.national_id_type ?? 'V'}-${c.national_id_number ?? 'Pendiente'}`,
-          expiryDate:
-            c.driver_license_expires_at ??
-            c.national_id_expires_at ??
-            c.medical_cert_expires_at ??
-            'Por verificar',
+          expiryDate: c.national_id_expires_at ?? 'Por verificar',
           submittedAt: String(c.updated_at ?? c.created_at ?? '').slice(0, 10),
-          status: mapKycStatus(c.kyc_status),
-          reviewerNote: c.kyc_rejection_reason ?? undefined,
+          status: mapKycStatus(c.identity_status),
+          reviewerNote: c.identity_rejection_reason ?? undefined,
+          checklist: docs.map((d) => ({
+            id: d.id,
+            label: getDocTypeLabel(d.doc_type),
+            value: d.status,
+            docStatus: d.status,
+            reviewerNote: (d as { reviewer_note?: string | null }).reviewer_note ?? undefined,
+            expiresAt: (d as { expires_at?: string | null }).expires_at ?? undefined,
+            metadata:
+              ((d as { metadata_json?: Record<string, unknown> | null }).metadata_json as
+                | KycReviewItem['checklist'][number]['metadata']
+                | undefined) ?? null,
+            fileName: d.storage_path.split('/').pop() ?? d.storage_path,
+            bucket: 'kyc-documents',
+            storagePath: d.storage_path,
+          })),
+        };
+      });
+
+    const drivingVerifications: KycReviewItem[] = clients
+      .filter(
+        (c) =>
+          (c.driving_status && c.driving_status !== 'not_submitted') ||
+          kycDocs.some((d) => d.user_id === c.id && LEVEL2_DOC_TYPES.has(d.doc_type))
+      )
+      .map((c) => {
+        const userDocs = kycDocs
+          .filter((d) => d.user_id === c.id && LEVEL2_DOC_TYPES.has(d.doc_type))
+          .sort((a, b) => String(b.created_at ?? '').localeCompare(String(a.created_at ?? '')));
+        const latestByType = new Map<string, (typeof userDocs)[number]>();
+        for (const doc of userDocs) {
+          if (!latestByType.has(doc.doc_type)) {
+            latestByType.set(doc.doc_type, doc);
+          }
+        }
+        const docs = Array.from(latestByType.values());
+        const fullName =
+          [c.first_name, c.last_name].filter(Boolean).join(' ').trim() || c.full_name || 'Usuario';
+        return {
+          id: `driving:${c.id}`,
+          entityId: c.id,
+          kind: 'conduccion',
+          applicantName: fullName,
+          applicantEmail: emailById.get(c.id) ?? '',
+          city: c.city ?? 'Venezuela',
+          roleLabel: 'Nivel 2 · Alquilar carros',
+          subjectTitle: `Nivel 2 (Conducción) · ${fullName}`,
+          documentCode: c.driver_license_number
+            ? `${c.driver_license_number}${c.driver_license_grade ? ` (${c.driver_license_grade})` : ''}`
+            : 'Licencia pendiente',
+          expiryDate:
+            c.driver_license_expires_at ?? c.medical_cert_expires_at ?? 'Por verificar',
+          submittedAt: String(c.updated_at ?? c.created_at ?? '').slice(0, 10),
+          status: mapKycStatus(c.driving_status),
+          reviewerNote: c.driving_rejection_reason ?? undefined,
           checklist: docs.map((d) => ({
             id: d.id,
             label: getDocTypeLabel(d.doc_type),
@@ -365,7 +426,7 @@ export async function GET() {
       ok: true,
       users,
       vehicles,
-      verifications: [...identityVerifications, ...vehicleVerifications],
+      verifications: [...identityVerifications, ...drivingVerifications, ...vehicleVerifications],
       bookings,
       settings,
     });

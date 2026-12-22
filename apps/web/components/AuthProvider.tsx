@@ -14,11 +14,13 @@ import { createBrowserSupabaseClient } from '@ruedalo/db';
 import { readFirstTouchUtm } from '@/lib/utm';
 import {
   createInitialIdentityState,
+  normalizeIdentityState,
   type AuthProvider as AuthProviderKind,
   type DriverLicenseStep,
   type IdentityDocumentStep,
+  type IdentitySelfieStep,
   type IdentityVerificationState,
-  type MedicalSelfieStep,
+  type MedicalCertStep,
   type UserAccount,
   type UserRole,
 } from '@/lib/auth-verification';
@@ -82,11 +84,14 @@ export interface AuthContextValue {
   submitIdentityDocument: (
     payload: Omit<IdentityDocumentStep, 'status' | 'updatedAt'>
   ) => void;
+  submitIdentitySelfie: (
+    payload: Omit<IdentitySelfieStep, 'status' | 'updatedAt'>
+  ) => void;
   submitDriverLicense: (
     payload: Omit<DriverLicenseStep, 'status' | 'updatedAt'>
   ) => void;
-  submitMedicalSelfie: (
-    payload: Omit<MedicalSelfieStep, 'status' | 'updatedAt'>
+  submitMedicalCert: (
+    payload: Omit<MedicalCertStep, 'status' | 'updatedAt'>
   ) => void;
   verifyPhone: (phone: string) => Promise<void>;
 }
@@ -114,8 +119,7 @@ export function AuthProvider({
 
   const identity = useMemo<IdentityVerificationState>(() => {
     try {
-      const parsed = JSON.parse(rawIdentity);
-      return parsed ? (parsed as IdentityVerificationState) : defaultIdentity;
+      return normalizeIdentityState(JSON.parse(rawIdentity));
     } catch {
       return defaultIdentity;
     }
@@ -129,8 +133,7 @@ export function AuthProvider({
     ) => {
       let current = defaultIdentity;
       try {
-        const parsed = JSON.parse(readIdentityRaw());
-        if (parsed) current = parsed as IdentityVerificationState;
+        current = normalizeIdentityState(JSON.parse(readIdentityRaw()));
       } catch {
         current = defaultIdentity;
       }
@@ -415,6 +418,20 @@ export function AuthProvider({
     [setIdentity]
   );
 
+  const submitIdentitySelfie = useCallback(
+    (payload: Omit<IdentitySelfieStep, 'status' | 'updatedAt'>) => {
+      setIdentity((prev) => ({
+        ...prev,
+        selfie: {
+          ...payload,
+          status: 'en_revision',
+          updatedAt: new Date().toISOString(),
+        },
+      }));
+    },
+    [setIdentity]
+  );
+
   const submitDriverLicense = useCallback(
     (payload: Omit<DriverLicenseStep, 'status' | 'updatedAt'>) => {
       setIdentity((prev) => ({
@@ -429,11 +446,11 @@ export function AuthProvider({
     [setIdentity]
   );
 
-  const submitMedicalSelfie = useCallback(
-    (payload: Omit<MedicalSelfieStep, 'status' | 'updatedAt'>) => {
+  const submitMedicalCert = useCallback(
+    (payload: Omit<MedicalCertStep, 'status' | 'updatedAt'>) => {
       setIdentity((prev) => ({
         ...prev,
-        medicalSelfie: {
+        medicalCert: {
           ...payload,
           status: 'en_revision',
           updatedAt: new Date().toISOString(),
@@ -486,8 +503,9 @@ export function AuthProvider({
       updateProfile,
       signOut,
       submitIdentityDocument,
+      submitIdentitySelfie,
       submitDriverLicense,
-      submitMedicalSelfie,
+      submitMedicalCert,
       verifyPhone,
     }),
     [
@@ -500,8 +518,9 @@ export function AuthProvider({
       updateProfile,
       signOut,
       submitIdentityDocument,
+      submitIdentitySelfie,
       submitDriverLicense,
-      submitMedicalSelfie,
+      submitMedicalCert,
       verifyPhone,
     ]
   );

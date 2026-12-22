@@ -81,7 +81,8 @@ export interface AdminVehicle extends Vehicle {
 
 export interface KycReviewItem {
   id: string;
-  kind: 'identidad' | 'vehiculo';
+  entityId?: string;
+  kind: 'identidad' | 'conduccion' | 'vehiculo';
   applicantName: string;
   applicantEmail: string;
   city: string;
@@ -100,6 +101,14 @@ export interface KycReviewItem {
     docStatus?: string;
     reviewerNote?: string;
     expiresAt?: string;
+    metadata?: {
+      capture_source?: string;
+      captured_at_iso?: string;
+      captured_at_local?: string;
+      timezone?: string;
+      camera_label?: string;
+      resolution?: string;
+    } | null;
     fileName: string;
     bucket?: string;
     storagePath?: string;
@@ -114,6 +123,8 @@ export interface AdminUserRecord {
   city: string;
   role: UserRole;
   kycStatus: AdminDecisionStatus;
+  identityStatus?: AdminDecisionStatus;
+  drivingStatus?: AdminDecisionStatus;
   accountStatus: 'Activa' | 'Suspendida';
   tripsCompleted: number;
   vehiclesCount: number;

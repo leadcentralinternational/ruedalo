@@ -51,9 +51,14 @@ export interface Database {
           avatar_url: string | null;
           kyc_status: 'not_submitted' | 'pending_review' | 'approved' | 'rejected';
           kyc_rejection_reason: string | null;
+          identity_status: 'not_submitted' | 'pending_review' | 'approved' | 'rejected';
+          identity_rejection_reason: string | null;
+          driving_status: 'not_submitted' | 'pending_review' | 'approved' | 'rejected';
+          driving_rejection_reason: string | null;
           driver_license_number: string | null;
           driver_license_grade: string | null;
           driver_license_expires_at: string | null;
+          medical_cert_number: string | null;
           medical_cert_expires_at: string | null;
           is_suspended: boolean;
           outstanding_debt_usd: number;
@@ -77,9 +82,14 @@ export interface Database {
           avatar_url?: string | null;
           kyc_status?: 'not_submitted' | 'pending_review' | 'approved' | 'rejected';
           kyc_rejection_reason?: string | null;
+          identity_status?: 'not_submitted' | 'pending_review' | 'approved' | 'rejected';
+          identity_rejection_reason?: string | null;
+          driving_status?: 'not_submitted' | 'pending_review' | 'approved' | 'rejected';
+          driving_rejection_reason?: string | null;
           driver_license_number?: string | null;
           driver_license_grade?: string | null;
           driver_license_expires_at?: string | null;
+          medical_cert_number?: string | null;
           medical_cert_expires_at?: string | null;
           is_suspended?: boolean;
           outstanding_debt_usd?: number;
@@ -95,11 +105,18 @@ export interface Database {
         Row: {
           id: string;
           user_id: string;
-          doc_type: 'national_id' | 'driver_license' | 'selfie_id' | 'medical_certificate';
+          doc_type:
+            | 'id_front'
+            | 'id_back'
+            | 'license_front'
+            | 'license_back'
+            | 'selfie_with_id'
+            | 'medical_cert';
           storage_path: string;
           status: 'pending_review' | 'approved' | 'rejected';
           expires_at: string | null;
           reviewer_note: string | null;
+          metadata_json: Json | null;
           reviewed_by: string | null;
           reviewed_at: string | null;
           created_at: string;
@@ -107,11 +124,18 @@ export interface Database {
         Insert: {
           id?: string;
           user_id: string;
-          doc_type: 'national_id' | 'driver_license' | 'selfie_id' | 'medical_certificate';
+          doc_type:
+            | 'id_front'
+            | 'id_back'
+            | 'license_front'
+            | 'license_back'
+            | 'selfie_with_id'
+            | 'medical_cert';
           storage_path: string;
           status?: 'pending_review' | 'approved' | 'rejected';
           expires_at?: string | null;
           reviewer_note?: string | null;
+          metadata_json?: Json | null;
           reviewed_by?: string | null;
           reviewed_at?: string | null;
           created_at?: string;

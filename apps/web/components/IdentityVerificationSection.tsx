@@ -1,29 +1,37 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { createBrowserSupabaseClient } from '@ruedalo/db';
 import { calculateAgeFromIsoDate, getLocalTodayIso } from '@ruedalo/types';
 import { uploadPrivateKycDocument } from '@/lib/storage-client';
+import LiveSelfieCapture from '@/components/LiveSelfieCapture';
 import {
   CheckCircle2,
   Clock,
   AlertCircle,
   Upload,
-  Smartphone,
   IdCard,
   CreditCard,
   Camera,
+  FileHeart,
+  Car,
+  ShieldCheck,
+  ArrowRight,
 } from 'lucide-react';
 import {
-  computeIdentityProgress,
   getStatusLabel,
+  isAllowedImageFile,
   validateDriverLicense,
   validateIdentityDocument,
-  validateMedicalSelfie,
+  validateIdentitySelfie,
+  validateMedicalCert,
   type DriverLicenseStep,
   type IdentityDocumentStep,
+  type IdentitySelfieStep,
   type IdentityVerificationState,
-  type MedicalSelfieStep,
+  type MedicalCertStep,
+  type SelfieCaptureMetadata,
   type VerificationStatus,
 } from '@/lib/auth-verification';
 
@@ -39,29 +47,34 @@ export interface DbClientKycSnapshot {
   driver_license_number?: string | null;
   driver_license_grade?: string | null;
   driver_license_expires_at?: string | null;
+  medical_cert_number?: string | null;
   medical_cert_expires_at?: string | null;
+  identity_status?: string | null;
+  identity_rejection_reason?: string | null;
+  driving_status?: string | null;
+  driving_rejection_reason?: string | null;
 }
 
 interface IdentityVerificationSectionProps {
   identity: IdentityVerificationState;
   dbClient?: DbClientKycSnapshot | null;
-  dbKycStatus?: string;
+  dbIdentityStatus?: string;
+  dbDrivingStatus?: string;
   dbDocStatuses?: Record<string, string>;
   dbDocNotes?: Record<string, string | null>;
   dbDocFiles?: Record<string, string>;
+  dbDocMetadata?: Record<string, SelfieCaptureMetadata | null>;
   onDocumentUploaded?: () => void;
-  onVerifyPhone: (phone: string) => Promise<void> | void;
   onSubmitDocument: (payload: Omit<IdentityDocumentStep, 'status' | 'updatedAt'>) => void;
+  onSubmitSelfie: (payload: Omit<IdentitySelfieStep, 'status' | 'updatedAt'>) => void;
   onSubmitLicense: (payload: Omit<DriverLicenseStep, 'status' | 'updatedAt'>) => void;
-  onSubmitMedicalSelfie: (
-    payload: Omit<MedicalSelfieStep, 'status' | 'updatedAt'>
-  ) => void;
+  onSubmitMedicalCert: (payload: Omit<MedicalCertStep, 'status' | 'updatedAt'>) => void;
 }
 
 function StatusIndicator({ status }: { status: VerificationStatus }) {
   if (status === 'verificado') {
     return (
-      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0086A8]">
+      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700">
         <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
         <span>{getStatusLabel(status)}</span>
       </span>
@@ -83,68 +96,104 @@ function StatusIndicator({ status }: { status: VerificationStatus }) {
   );
 }
 
+function StageStatusBadge({ status }: { status?: string }) {
+  if (status === 'approved') {
+    return (
+      <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-semibold">
+        Aprobado
+      </span>
+    );
+  }
+  if (status === 'pending_review') {
+    return (
+      <span className="px-2.5 py-0.5 rounded-full bg-sky-50 border border-sky-200 text-sky-800 text-[11px] font-semibold">
+        En revisión
+      </span>
+    );
+  }
+  if (status === 'rejected') {
+    return (
+      <span className="px-2.5 py-0.5 rounded-full bg-red-50 border border-red-200 text-red-700 text-[11px] font-semibold">
+        Requiere ajuste
+      </span>
+    );
+  }
+  return (
+    <span className="px-2.5 py-0.5 rounded-full bg-slate-100 border border-slate-200 text-slate-600 text-[11px] font-semibold">
+      Pendiente
+    </span>
+  );
+}
+
 export default function IdentityVerificationSection({
   identity,
   dbClient,
-  dbKycStatus,
+  dbIdentityStatus,
+  dbDrivingStatus,
   dbDocStatuses,
   dbDocNotes,
   dbDocFiles,
+  dbDocMetadata,
   onDocumentUploaded,
-  onVerifyPhone,
   onSubmitDocument,
+  onSubmitSelfie,
   onSubmitLicense,
-  onSubmitMedicalSelfie,
+  onSubmitMedicalCert,
 }: IdentityVerificationSectionProps) {
-  const progress = computeIdentityProgress(identity);
   const todayISO = getLocalTodayIso();
-  const [submittingStep, setSubmittingStep] = useState<'phone' | 'document' | 'license' | 'selfie' | null>(null);
+  const [submittingStep, setSubmittingStep] = useState<
+    'document' | 'selfie' | 'license' | 'medical' | null
+  >(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
-  const resolveStepStatus = (
+  const resolveDocStatus = (
     docTypeKey: string,
-    localStatus: VerificationStatus
+    stageApproved: boolean,
+    localFallback: VerificationStatus
   ): VerificationStatus => {
     const dbStatus = dbDocStatuses?.[docTypeKey];
     if (dbStatus === 'rejected') return 'pendiente';
     if (dbStatus === 'approved') return 'verificado';
     if (dbStatus === 'pending_review') return 'en_revision';
-    if (dbKycStatus === 'approved') return 'verificado';
-    return localStatus;
+    if (stageApproved) return 'verificado';
+    return localFallback;
   };
 
-  const docStatus = resolveStepStatus('id_front', identity.document.status);
-  const licStatus = resolveStepStatus('license_front', identity.license.status);
-  const selfieStatus = resolveStepStatus('selfie_with_id', identity.medicalSelfie.status);
+  const level1Approved = dbIdentityStatus === 'approved';
+  const level2Approved = dbDrivingStatus === 'approved';
 
-  const verifiedDbPhone = (dbClient?.phone_whatsapp ?? '').trim();
-  const hasVerifiedPhoneInDb = verifiedDbPhone.replace(/\D/g, '').length >= 7;
-  const phoneDone = hasVerifiedPhoneInDb;
-  const isPhoneLocked = hasVerifiedPhoneInDb;
-  const isDocLocked = docStatus === 'en_revision' || docStatus === 'verificado';
-  const isLicLocked = licStatus === 'en_revision' || licStatus === 'verificado';
-  const isSelfieLocked = selfieStatus === 'en_revision' || selfieStatus === 'verificado';
+  const docStatus = resolveDocStatus('id_front', level1Approved, identity.document.status);
+  const selfieStatus = resolveDocStatus('selfie_with_id', level1Approved, identity.selfie.status);
+  const licFrontStatus = resolveDocStatus('license_front', level2Approved, identity.license.status);
+  const licBackStatus = resolveDocStatus('license_back', level2Approved, identity.license.status);
+  const medStatus = resolveDocStatus('medical_cert', level2Approved, identity.medicalCert.status);
 
-  const effectiveCompleted = [
-    phoneDone,
-    docStatus !== 'pendiente',
-    licStatus !== 'pendiente',
-    selfieStatus !== 'pendiente',
-  ].filter(Boolean).length;
-  const effectivePercent = Math.round((effectiveCompleted / progress.total) * 100);
+  const licCombinedStatus: VerificationStatus =
+    licFrontStatus === 'verificado' && licBackStatus === 'verificado'
+      ? 'verificado'
+      : licFrontStatus === 'pendiente' || licBackStatus === 'pendiente'
+        ? 'pendiente'
+        : 'en_revision';
+
   const isDocRejected = dbDocStatuses?.['id_front'] === 'rejected';
-  const isLicRejected = dbDocStatuses?.['license_front'] === 'rejected';
   const isSelfieRejected = dbDocStatuses?.['selfie_with_id'] === 'rejected';
+  const isLicFrontRejected = dbDocStatuses?.['license_front'] === 'rejected';
+  const isLicBackRejected = dbDocStatuses?.['license_back'] === 'rejected';
+  const isMedRejected = dbDocStatuses?.['medical_cert'] === 'rejected';
 
-  // 1. Phone OTP state
-  const [phoneInput, setPhoneInput] = useState(
-    verifiedDbPhone || identity.phone.phone || ''
-  );
-  const [sentCode, setSentCode] = useState<string | null>(null);
-  const [otpInput, setOtpInput] = useState('');
-  const [phoneError, setPhoneError] = useState<string | null>(null);
+  const isDocLocked = docStatus === 'en_revision' || docStatus === 'verificado';
+  const isSelfieLocked = selfieStatus === 'en_revision' || selfieStatus === 'verificado';
+  const isLicFrontLocked = licFrontStatus === 'en_revision' || licFrontStatus === 'verificado';
+  const isLicBackLocked = licBackStatus === 'en_revision' || licBackStatus === 'verificado';
+  const isLicAllLocked = isLicFrontLocked && isLicBackLocked;
+  const isMedLocked = medStatus === 'en_revision' || medStatus === 'verificado';
 
-  // 2. Document state (includes Nombres, Apellidos, Fecha de nacimiento)
+  const level1Done = [docStatus !== 'pendiente', selfieStatus !== 'pendiente'].filter(Boolean).length;
+  const level2Done = [licCombinedStatus !== 'pendiente', medStatus !== 'pendiente'].filter(Boolean).length;
+  const level1Percent = Math.round((level1Done / 2) * 100);
+  const level2Percent = Math.round((level2Done / 2) * 100);
+
+  // --- ETAPA 1: 01. Cédula / Pasaporte ---
   const [firstName, setFirstName] = useState(dbClient?.first_name ?? '');
   const [lastName, setLastName] = useState(dbClient?.last_name ?? '');
   const [birthDate, setBirthDate] = useState(dbClient?.birth_date ?? '');
@@ -163,7 +212,17 @@ export default function IdentityVerificationSection({
   const [docRawFile, setDocRawFile] = useState<File | null>(null);
   const [docErrors, setDocErrors] = useState<Record<string, string>>({});
 
-  // 3. License state
+  // --- ETAPA 1: 02. Selfie en vivo ---
+  const [selfieFile, setSelfieFile] = useState(
+    dbDocFiles?.['selfie_with_id'] ?? identity.selfie.selfieFileName
+  );
+  const [selfieRawFile, setSelfieRawFile] = useState<File | null>(null);
+  const [selfieMetadata, setSelfieMetadata] = useState<SelfieCaptureMetadata | null>(
+    dbDocMetadata?.['selfie_with_id'] ?? identity.selfie.metadata ?? null
+  );
+  const [selfieErrors, setSelfieErrors] = useState<Record<string, string>>({});
+
+  // --- ETAPA 2: 03. Licencia (Frente y Reverso solo imagen) ---
   const [licNumber, setLicNumber] = useState(
     dbClient?.driver_license_number ?? identity.license.licenseNumber
   );
@@ -174,31 +233,32 @@ export default function IdentityVerificationSection({
   const [licExpiry, setLicExpiry] = useState(
     dbClient?.driver_license_expires_at ?? identity.license.expiryDate
   );
-  const [licFile, setLicFile] = useState(
+  const [licFrontFile, setLicFrontFile] = useState(
     dbDocFiles?.['license_front'] ?? identity.license.fileName
   );
-  const [licRawFile, setLicRawFile] = useState<File | null>(null);
+  const [licFrontRawFile, setLicFrontRawFile] = useState<File | null>(null);
+  const [licBackFile, setLicBackFile] = useState(
+    dbDocFiles?.['license_back'] ?? identity.license.backFileName
+  );
+  const [licBackRawFile, setLicBackRawFile] = useState<File | null>(null);
   const [licErrors, setLicErrors] = useState<Record<string, string>>({});
 
-  // 4. Medical + Selfie state
+  // --- ETAPA 2: 04. Certificado médico vial ---
   const [medNumber, setMedNumber] = useState(
-    identity.medicalSelfie.medicalCertNumber
+    dbClient?.medical_cert_number ?? identity.medicalCert.medicalCertNumber
   );
   const [medExpiry, setMedExpiry] = useState(
-    dbClient?.medical_cert_expires_at ?? identity.medicalSelfie.medicalExpiryDate
+    dbClient?.medical_cert_expires_at ?? identity.medicalCert.medicalExpiryDate
   );
-  const [selfieFile, setSelfieFile] = useState(
-    dbDocFiles?.['selfie_with_id'] ?? identity.medicalSelfie.selfieFileName
+  const [medFile, setMedFile] = useState(
+    dbDocFiles?.['medical_cert'] ?? identity.medicalCert.fileName
   );
-  const [selfieRawFile, setSelfieRawFile] = useState<File | null>(null);
+  const [medRawFile, setMedRawFile] = useState<File | null>(null);
   const [medErrors, setMedErrors] = useState<Record<string, string>>({});
 
-  // Hidratar campos persistidos desde PostgreSQL para que no se borren al enviar/recargar
+  // Hidratar campos persistidos desde PostgreSQL
   useEffect(() => {
     if (!dbClient) return;
-    if (dbClient.phone_whatsapp) {
-      setPhoneInput(dbClient.phone_whatsapp);
-    }
     if (dbClient.first_name) {
       setFirstName((prev) => (isDocLocked || !prev ? dbClient.first_name ?? '' : prev));
     }
@@ -224,101 +284,94 @@ export default function IdentityVerificationSection({
     }
     if (dbClient.driver_license_number) {
       setLicNumber((prev) =>
-        isLicLocked || !prev ? dbClient.driver_license_number ?? '' : prev
+        isLicAllLocked || !prev ? dbClient.driver_license_number ?? '' : prev
       );
     }
     if (dbClient.driver_license_grade) {
       const grade = dbClient.driver_license_grade as DriverLicenseStep['grade'];
-      setLicGrade((prev) => (isLicLocked ? grade : prev || grade));
+      setLicGrade((prev) => (isLicAllLocked ? grade : prev || grade));
     }
     if (dbClient.driver_license_expires_at) {
       setLicExpiry((prev) =>
-        isLicLocked || !prev ? dbClient.driver_license_expires_at ?? '' : prev
+        isLicAllLocked || !prev ? dbClient.driver_license_expires_at ?? '' : prev
+      );
+    }
+    if (dbClient.medical_cert_number) {
+      setMedNumber((prev) =>
+        isMedLocked || !prev ? dbClient.medical_cert_number ?? '' : prev
       );
     }
     if (dbClient.medical_cert_expires_at) {
       setMedExpiry((prev) =>
-        isSelfieLocked || !prev ? dbClient.medical_cert_expires_at ?? '' : prev
+        isMedLocked || !prev ? dbClient.medical_cert_expires_at ?? '' : prev
       );
     }
-  }, [dbClient, isDocLocked, isLicLocked, isSelfieLocked]);
+  }, [dbClient, isDocLocked, isLicAllLocked, isMedLocked]);
 
   useEffect(() => {
     if (!dbDocFiles) return;
     if (dbDocFiles['id_front'] && !isDocRejected && !docRawFile) {
       setDocFile(dbDocFiles['id_front']);
     }
-    if (dbDocFiles['license_front'] && !isLicRejected && !licRawFile) {
-      setLicFile(dbDocFiles['license_front']);
-    }
     if (dbDocFiles['selfie_with_id'] && !isSelfieRejected && !selfieRawFile) {
       setSelfieFile(dbDocFiles['selfie_with_id']);
     }
-  }, [dbDocFiles, isDocRejected, isLicRejected, isSelfieRejected, docRawFile, licRawFile, selfieRawFile]);
-
-  // Si el administrador solicitó actualización de un documento, limpiar el archivo anterior para obligar a cargar uno nuevo
-  useEffect(() => {
-    if (isDocRejected && !docRawFile && docFile) {
-      setDocFile('');
+    if (dbDocFiles['license_front'] && !isLicFrontRejected && !licFrontRawFile) {
+      setLicFrontFile(dbDocFiles['license_front']);
     }
-  }, [isDocRejected, docRawFile, docFile]);
-
-  useEffect(() => {
-    if (isLicRejected && !licRawFile && licFile) {
-      setLicFile('');
+    if (dbDocFiles['license_back'] && !isLicBackRejected && !licBackRawFile) {
+      setLicBackFile(dbDocFiles['license_back']);
     }
-  }, [isLicRejected, licRawFile, licFile]);
+    if (dbDocFiles['medical_cert'] && !isMedRejected && !medRawFile) {
+      setMedFile(dbDocFiles['medical_cert']);
+    }
+  }, [
+    dbDocFiles,
+    isDocRejected,
+    isSelfieRejected,
+    isLicFrontRejected,
+    isLicBackRejected,
+    isMedRejected,
+    docRawFile,
+    selfieRawFile,
+    licFrontRawFile,
+    licBackRawFile,
+    medRawFile,
+  ]);
 
   useEffect(() => {
-    if (isSelfieRejected && !selfieRawFile && selfieFile) {
+    if (dbDocMetadata?.['selfie_with_id'] && !isSelfieRejected && !selfieRawFile) {
+      setSelfieMetadata(dbDocMetadata['selfie_with_id']);
+    }
+  }, [dbDocMetadata, isSelfieRejected, selfieRawFile]);
+
+  // Limpiar archivo anterior si el admin solicitó rectificación
+  useEffect(() => {
+    if (isDocRejected && !docRawFile) setDocFile('');
+  }, [isDocRejected, docRawFile]);
+  useEffect(() => {
+    if (isSelfieRejected && !selfieRawFile) {
       setSelfieFile('');
+      setSelfieMetadata(null);
     }
-  }, [isSelfieRejected, selfieRawFile, selfieFile]);
+  }, [isSelfieRejected, selfieRawFile]);
+  useEffect(() => {
+    if (isLicFrontRejected && !licFrontRawFile) setLicFrontFile('');
+  }, [isLicFrontRejected, licFrontRawFile]);
+  useEffect(() => {
+    if (isLicBackRejected && !licBackRawFile) setLicBackFile('');
+  }, [isLicBackRejected, licBackRawFile]);
+  useEffect(() => {
+    if (isMedRejected && !medRawFile) setMedFile('');
+  }, [isMedRejected, medRawFile]);
 
-  const handleSendOtp = () => {
-    if (isPhoneLocked) return;
-    const digits = phoneInput.replace(/\D/g, '');
-    if (digits.length < 7) {
-      setPhoneError('Ingresa un número de teléfono válido.');
-      return;
-    }
-    setPhoneError(null);
-    setSentCode('482910');
-    setOtpInput('');
+  const showToast = (msg: string) => {
+    setToastMessage(msg);
+    setTimeout(() => setToastMessage((curr) => (curr === msg ? null : curr)), 6000);
   };
 
-  const handleVerifyOtp = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (isPhoneLocked) return;
-    if (!sentCode) {
-      setPhoneError('Primero solicita el código SMS.');
-      return;
-    }
-    if (otpInput.trim() !== sentCode) {
-      setPhoneError('El código ingresado no coincide. Verifica los 6 dígitos.');
-      return;
-    }
-    setPhoneError(null);
-    setSubmittingStep('phone');
-    try {
-      const cleanPhone = phoneInput.trim();
-      await onVerifyPhone(cleanPhone);
-      setSentCode(null);
-      setOtpInput('');
-      onDocumentUploaded?.();
-      setToastMessage(`¡Teléfono validado y guardado (${cleanPhone})!`);
-    } catch (err) {
-      setPhoneError(
-        err instanceof Error
-          ? err.message
-          : 'No se pudo guardar tu número de teléfono. Intenta nuevamente.'
-      );
-    } finally {
-      setSubmittingStep(null);
-    }
-  };
-
-  const handleDocSubmit = async (e: React.FormEvent) => {
+  // --- SUBMIT HANDLER: NIVEL 1 · 01. CÉDULA ---
+  const handleDocumentSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const errs = validateIdentityDocument({
       docNumber,
@@ -326,18 +379,21 @@ export default function IdentityVerificationSection({
       fileName: docFile,
     });
     if (firstName.trim().length < 2) {
-      errs.firstName = 'Ingresa tus nombres.';
+      errs.firstName = 'Ingresa tus nombres tal como aparecen en tu documento.';
     }
     if (lastName.trim().length < 2) {
-      errs.lastName = 'Ingresa tus apellidos.';
+      errs.lastName = 'Ingresa tus apellidos tal como aparecen en tu documento.';
     }
     if (!birthDate) {
       errs.birthDate = 'Indica tu fecha de nacimiento.';
     } else {
       const age = calculateAgeFromIsoDate(birthDate);
       if (Number.isNaN(age) || age < 21) {
-        errs.birthDate = 'Debes tener al menos 21 años.';
+        errs.birthDate = 'Debes ser mayor de 21 años para operar en RUEDALO.';
       }
+    }
+    if (!docRawFile) {
+      errs.fileName = 'Adjunta el archivo real (imagen o PDF) de tu documento.';
     }
     if (Object.keys(errs).length > 0) {
       setDocErrors(errs);
@@ -349,171 +405,239 @@ export default function IdentityVerificationSection({
       const supabase = createBrowserSupabaseClient();
       const { data } = await supabase.auth.getUser();
       if (!data.user) {
-        throw new Error('Debes iniciar sesión para enviar tu documento.');
+        setDocErrors({ fileName: 'Tu sesión expiró. Vuelve a iniciar sesión.' });
+        return;
       }
-      if (!docRawFile) {
-        throw new Error('Adjunta un archivo de imagen o PDF válido.');
-      }
-      await uploadPrivateKycDocument({
-        userId: data.user.id,
-        docType: 'id_front',
-        file: docRawFile,
-        expiresAt: docExpiry,
-      });
-      const { error: updErr } = await supabase
+      const composedFullName = `${firstName.trim()} ${lastName.trim()}`.trim();
+      const { error: clientUpdErr } = await supabase
         .from('clients')
         .update({
           first_name: firstName.trim(),
           last_name: lastName.trim(),
-          full_name: `${firstName.trim()} ${lastName.trim()}`,
-          birth_date: birthDate || null,
+          full_name: composedFullName,
+          birth_date: birthDate,
           national_id_type: docType === 'Pasaporte' ? 'P' : 'V',
           national_id_number: docNumber.trim(),
-          national_id_expires_at: docExpiry || null,
+          national_id_expires_at: docExpiry,
+          updated_at: new Date().toISOString(),
         })
         .eq('id', data.user.id);
-      if (updErr) {
-        throw new Error(updErr.message);
-      }
+      if (clientUpdErr) throw new Error(clientUpdErr.message);
+
+      await uploadPrivateKycDocument({
+        userId: data.user.id,
+        docType: 'id_front',
+        file: docRawFile!,
+        expiresAt: docExpiry,
+      });
+
+      onSubmitDocument({
+        docType,
+        docNumber: docNumber.trim(),
+        expiryDate: docExpiry,
+        fileName: docFile,
+      });
+      setDocRawFile(null);
+      onDocumentUploaded?.();
+      showToast('Documento de identidad (Nivel 1) enviado a revisión.');
     } catch (err) {
       setDocErrors({
-        fileName:
-          err instanceof Error
-            ? err.message
-            : 'No se pudo subir el documento. Intenta nuevamente.',
+        fileName: err instanceof Error ? err.message : 'Error subiendo documento.',
       });
-      setSubmittingStep(null);
-      return;
     } finally {
       setSubmittingStep(null);
     }
-    onSubmitDocument({
-      docType,
-      docNumber: docNumber.trim(),
-      expiryDate: docExpiry,
-      fileName: docFile,
-    });
-    onDocumentUploaded?.();
-    setToastMessage('¡Documento de identidad enviado con éxito! Quedó en espera de validación.');
   };
 
+  // --- SUBMIT HANDLER: NIVEL 1 · 02. SELFIE EN VIVO ---
+  const handleSelfieSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const errs = validateIdentitySelfie({
+      selfieFileName: selfieFile,
+      metadata: selfieMetadata,
+    });
+    if (!selfieRawFile || !selfieMetadata) {
+      errs.selfieFileName =
+        'Debes activar la cámara y tomar la selfie en vivo sosteniendo tu cédula.';
+    }
+    if (Object.keys(errs).length > 0) {
+      setSelfieErrors(errs);
+      return;
+    }
+    setSelfieErrors({});
+    setSubmittingStep('selfie');
+    try {
+      const supabase = createBrowserSupabaseClient();
+      const { data } = await supabase.auth.getUser();
+      if (!data.user) {
+        setSelfieErrors({ selfieFileName: 'Tu sesión expiró. Vuelve a iniciar sesión.' });
+        return;
+      }
+
+      await uploadPrivateKycDocument({
+        userId: data.user.id,
+        docType: 'selfie_with_id',
+        file: selfieRawFile!,
+        metadataJson: selfieMetadata as unknown as Record<string, unknown>,
+      });
+
+      onSubmitSelfie({
+        selfieFileName: selfieFile,
+        metadata: selfieMetadata!,
+      });
+      setSelfieRawFile(null);
+      onDocumentUploaded?.();
+      showToast('Selfie en vivo (Nivel 1) enviada con metadatos de fecha y hora.');
+    } catch (err) {
+      setSelfieErrors({
+        selfieFileName: err instanceof Error ? err.message : 'Error subiendo selfie en vivo.',
+      });
+    } finally {
+      setSubmittingStep(null);
+    }
+  };
+
+  // --- SUBMIT HANDLER: NIVEL 2 · 03. LICENCIA AMBOS LADOS (SOLO IMAGEN) ---
   const handleLicenseSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const needFrontUpload = !isLicFrontLocked;
+    const needBackUpload = !isLicBackLocked;
+
     const errs = validateDriverLicense({
       licenseNumber: licNumber,
       expiryDate: licExpiry,
-      fileName: licFile,
+      fileName: isLicFrontLocked ? licFrontFile || 'aprobado.jpg' : licFrontFile,
+      backFileName: isLicBackLocked ? licBackFile || 'aprobado.jpg' : licBackFile,
+      frontMimeType: licFrontRawFile?.type,
+      backMimeType: licBackRawFile?.type,
     });
+
+    if (needFrontUpload && !licFrontRawFile) {
+      errs.fileName = 'Adjunta la imagen frontal de tu licencia (JPG, PNG o WebP, no PDF).';
+    }
+    if (needBackUpload && !licBackRawFile) {
+      errs.backFileName = 'Adjunta la imagen del reverso de tu licencia (JPG, PNG o WebP, no PDF).';
+    }
     if (Object.keys(errs).length > 0) {
       setLicErrors(errs);
       return;
     }
+
     setLicErrors({});
     setSubmittingStep('license');
     try {
       const supabase = createBrowserSupabaseClient();
       const { data } = await supabase.auth.getUser();
       if (!data.user) {
-        throw new Error('Debes iniciar sesión para enviar tu licencia.');
+        setLicErrors({ fileName: 'Tu sesión expiró. Vuelve a iniciar sesión.' });
+        return;
       }
-      if (!licRawFile) {
-        throw new Error('Adjunta una foto legible de tu licencia.');
-      }
-      await uploadPrivateKycDocument({
-        userId: data.user.id,
-        docType: 'license_front',
-        file: licRawFile,
-        expiresAt: licExpiry,
-      });
-      const { error: updErr } = await supabase
+
+      const { error: licUpdErr } = await supabase
         .from('clients')
         .update({
           driver_license_number: licNumber.trim(),
           driver_license_grade: licGrade,
-          driver_license_expires_at: licExpiry || null,
+          driver_license_expires_at: licExpiry,
+          updated_at: new Date().toISOString(),
         })
         .eq('id', data.user.id);
-      if (updErr) {
-        throw new Error(updErr.message);
+      if (licUpdErr) throw new Error(licUpdErr.message);
+
+      if (needFrontUpload && licFrontRawFile) {
+        await uploadPrivateKycDocument({
+          userId: data.user.id,
+          docType: 'license_front',
+          file: licFrontRawFile,
+          expiresAt: licExpiry,
+        });
       }
+      if (needBackUpload && licBackRawFile) {
+        await uploadPrivateKycDocument({
+          userId: data.user.id,
+          docType: 'license_back',
+          file: licBackRawFile,
+          expiresAt: licExpiry,
+        });
+      }
+
+      onSubmitLicense({
+        licenseNumber: licNumber.trim(),
+        grade: licGrade,
+        expiryDate: licExpiry,
+        fileName: licFrontFile,
+        backFileName: licBackFile,
+      });
+      setLicFrontRawFile(null);
+      setLicBackRawFile(null);
+      onDocumentUploaded?.();
+      showToast('Licencia de conducir (ambos lados · Nivel 2) enviada a revisión.');
     } catch (err) {
       setLicErrors({
-        fileName:
-          err instanceof Error
-            ? err.message
-            : 'No se pudo subir la licencia. Intenta nuevamente.',
+        fileName: err instanceof Error ? err.message : 'Error subiendo licencia.',
       });
-      setSubmittingStep(null);
-      return;
     } finally {
       setSubmittingStep(null);
     }
-    onSubmitLicense({
-      licenseNumber: licNumber.trim(),
-      grade: licGrade,
-      expiryDate: licExpiry,
-      fileName: licFile,
-    });
-    onDocumentUploaded?.();
-    setToastMessage('¡Licencia de conducir enviada con éxito! Quedó en espera de validación.');
   };
 
+  // --- SUBMIT HANDLER: NIVEL 2 · 04. CERTIFICADO MÉDICO VIAL ---
   const handleMedicalSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const errs = validateMedicalSelfie({
+    const errs = validateMedicalCert({
       medicalCertNumber: medNumber,
       medicalExpiryDate: medExpiry,
-      selfieFileName: selfieFile,
+      fileName: medFile,
     });
+    if (!medRawFile) {
+      errs.fileName = 'Adjunta el archivo de tu certificado médico vial vigente.';
+    }
     if (Object.keys(errs).length > 0) {
       setMedErrors(errs);
       return;
     }
-    setSubmittingStep('selfie');
+    setMedErrors({});
+    setSubmittingStep('medical');
     try {
       const supabase = createBrowserSupabaseClient();
       const { data } = await supabase.auth.getUser();
       if (!data.user) {
-        throw new Error('Debes iniciar sesión para enviar tu selfie y certificado.');
+        setMedErrors({ fileName: 'Tu sesión expiró. Vuelve a iniciar sesión.' });
+        return;
       }
-      if (!selfieRawFile) {
-        throw new Error('Adjunta una foto nítida de tu selfie y certificado.');
-      }
-      await uploadPrivateKycDocument({
-        userId: data.user.id,
-        docType: 'selfie_with_id',
-        file: selfieRawFile,
-        expiresAt: medExpiry,
-      });
-      const { error: updErr } = await supabase
+
+      const { error: medUpdErr } = await supabase
         .from('clients')
         .update({
-          medical_cert_expires_at: medExpiry || null,
+          medical_cert_number: medNumber.trim(),
+          medical_cert_expires_at: medExpiry,
+          updated_at: new Date().toISOString(),
         })
         .eq('id', data.user.id);
-      if (updErr) {
-        throw new Error(updErr.message);
-      }
+      if (medUpdErr) throw new Error(medUpdErr.message);
+
+      await uploadPrivateKycDocument({
+        userId: data.user.id,
+        docType: 'medical_cert',
+        file: medRawFile!,
+        expiresAt: medExpiry,
+      });
+
+      onSubmitMedicalCert({
+        medicalCertNumber: medNumber.trim(),
+        medicalExpiryDate: medExpiry,
+        fileName: medFile,
+      });
+      setMedRawFile(null);
+      onDocumentUploaded?.();
+      showToast('Certificado médico vial (Nivel 2) enviado a revisión.');
     } catch (err) {
       setMedErrors({
-        selfieFileName:
-          err instanceof Error
-            ? err.message
-            : 'No se pudo subir el archivo. Intenta nuevamente.',
+        fileName: err instanceof Error ? err.message : 'Error subiendo certificado médico.',
       });
-      setSubmittingStep(null);
-      return;
     } finally {
       setSubmittingStep(null);
     }
-    setMedErrors({});
-    onSubmitMedicalSelfie({
-      medicalCertNumber: medNumber.trim(),
-      medicalExpiryDate: medExpiry,
-      selfieFileName: selfieFile,
-    });
-    onDocumentUploaded?.();
-    setToastMessage('¡Selfie y certificado enviados con éxito! Quedaron en espera de validación.');
   };
 
   return (
@@ -521,268 +645,212 @@ export default function IdentityVerificationSection({
       {toastMessage && (
         <div
           role="status"
-          className="fixed bottom-5 right-5 z-50 max-w-sm rounded-xl border border-[#00B4D8]/40 bg-[#0F1E36] text-white px-4 py-3 shadow-lg flex items-start gap-3"
+          className="fixed bottom-6 right-6 z-50 max-w-md rounded-xl border border-[#00B4D8]/60 bg-[#0F1E36] text-white px-4 py-3 shadow-xl flex items-center gap-3 text-xs font-medium"
         >
-          <CheckCircle2 className="w-5 h-5 text-[#00B4D8] shrink-0 mt-0.5" aria-hidden="true" />
-          <div className="text-xs leading-relaxed flex-1">{toastMessage}</div>
-          <button
-            type="button"
-            onClick={() => setToastMessage(null)}
-            className="text-white/70 hover:text-white text-xs font-bold"
-          >
-            ✕
-          </button>
+          <CheckCircle2 className="w-4 h-4 text-[#00B4D8] shrink-0" aria-hidden="true" />
+          <span>{toastMessage}</span>
         </div>
       )}
 
-      {/* Progress summary bar */}
-      <div className="rounded-2xl bg-[#F8FAFC] border border-[#E2E8F0] p-5 sm:p-6">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <div>
-            <h2 className="font-display text-lg font-bold text-[#0F1E36]">
-              Progreso de validación de identidad
-            </h2>
-            <p className="text-xs sm:text-sm text-[#64748B] mt-0.5">
-              Completa los 4 métodos requeridos para alquilar o publicar carros
-              con protección RUEDALO.
-            </p>
+      {/* Resumen visual de 2 Etapas Independientes */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 space-y-3">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <p className="text-[11px] font-bold uppercase tracking-wider text-[#0086A8]">
+                Etapa 1 · Nivel 1 (Anfitrión)
+              </p>
+              <h2 className="font-display text-base font-bold text-[#0F1E36] mt-0.5">
+                Validación de Identidad
+              </h2>
+              <p className="text-xs text-[#64748B] mt-0.5">
+                Solo Cédula/Pasaporte + Selfie en vivo. <strong>Habilita publicar vehículos</strong>.
+              </p>
+            </div>
+            <StageStatusBadge status={dbIdentityStatus} />
           </div>
-          <div
-            data-testid="identity-progress"
-            className="text-sm font-display font-bold text-[#0F1E36] tabular-nums shrink-0"
-          >
-            {dbKycStatus === 'approved' && phoneDone
-              ? `${progress.total} de ${progress.total} aprobados (100%)`
-              : `${effectiveCompleted} de ${progress.total} completados (${effectivePercent}%)`}
+          <div className="space-y-1">
+            <div className="flex justify-between text-[11px] font-semibold text-[#0F1E36] tabular-nums">
+              <span>{level1Done} de 2 requisitos enviados</span>
+              <span>{level1Approved ? '100%' : `${level1Percent}%`}</span>
+            </div>
+            <div className="h-2 rounded-full bg-[#F1F5F9] overflow-hidden">
+              <div
+                style={{ width: `${level1Approved ? 100 : Math.max(4, level1Percent)}%` }}
+                className={`h-full rounded-full transition-all duration-300 ${
+                  level1Approved ? 'bg-emerald-500' : 'bg-[#00B4D8]'
+                }`}
+              />
+            </div>
           </div>
+          {level1Approved && (
+            <Link
+              href="/publicar"
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0086A8] hover:text-[#0F1E36]"
+            >
+              <Car className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Ya puedes publicar tu vehículo</span>
+              <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+            </Link>
+          )}
         </div>
-        <div
-          aria-hidden="true"
-          className="mt-4 h-2 w-full rounded-full bg-[#E2E8F0] overflow-hidden"
-        >
-          <div
-            className="h-full bg-[#00B4D8] transition-all duration-300"
-            style={{ width: `${effectivePercent}%` }}
-          />
+
+        <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 space-y-3">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <p className="text-[11px] font-bold uppercase tracking-wider text-[#2B4C7E]">
+                Etapa 2 · Nivel 2 (Conductor)
+              </p>
+              <h2 className="font-display text-base font-bold text-[#0F1E36] mt-0.5">
+                Validación de Conducción
+              </h2>
+              <p className="text-xs text-[#64748B] mt-0.5">
+                Licencia (ambos lados) + Certificado médico vial.{' '}
+                <strong>Habilita alquilar vehículos</strong>.
+              </p>
+            </div>
+            <StageStatusBadge status={dbDrivingStatus} />
+          </div>
+          <div className="space-y-1">
+            <div className="flex justify-between text-[11px] font-semibold text-[#0F1E36] tabular-nums">
+              <span>{level2Done} de 2 requisitos enviados</span>
+              <span>{level2Approved ? '100%' : `${level2Percent}%`}</span>
+            </div>
+            <div className="h-2 rounded-full bg-[#F1F5F9] overflow-hidden">
+              <div
+                style={{ width: `${level2Approved ? 100 : Math.max(4, level2Percent)}%` }}
+                className={`h-full rounded-full transition-all duration-300 ${
+                  level2Approved ? 'bg-emerald-500' : 'bg-[#2B4C7E]'
+                }`}
+              />
+            </div>
+          </div>
+          {!level2Approved && (
+            <p className="text-[11px] text-[#64748B]">
+              Si solo vas a publicar tu carro, puedes completar esta etapa más adelante.
+            </p>
+          )}
         </div>
       </div>
 
-      {/* Method 1: Phone OTP */}
-      <section className="rounded-2xl border border-[#E2E8F0] bg-white p-6">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-[#E2E8F0]">
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] flex items-center justify-center text-[#2B4C7E] shrink-0">
-              <Smartphone className="w-4 h-4" aria-hidden="true" />
-            </div>
+      {/* ==================================================================== */}
+      {/* ETAPA 1 — NIVEL 1: IDENTIDAD (HABILITA PUBLICAR CARROS)              */}
+      {/* ==================================================================== */}
+      <section id="nivel-1" className="space-y-4 scroll-mt-24">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#E2E8F0]">
+          <div className="flex items-center gap-2">
+            <ShieldCheck className="w-5 h-5 text-[#0086A8]" aria-hidden="true" />
             <div>
-              <h3 className="font-display text-base font-bold text-[#0F1E36]">
-                01. Verificación de teléfono (SMS / WhatsApp)
+              <h3 className="font-display text-lg font-bold text-[#0F1E36]">
+                Etapa 1 — Validación de Identidad (Nivel 1)
               </h3>
               <p className="text-xs text-[#64748B]">
-                Necesario para coordinar entregas y recibir alertas de viaje.
+                Completa estos 2 pasos para habilitar la publicación de vehículos en RUEDALO.
               </p>
             </div>
           </div>
-          <StatusIndicator status={phoneDone ? 'verificado' : 'pendiente'} />
+          <StageStatusBadge status={dbIdentityStatus} />
         </div>
 
-        <form onSubmit={handleVerifyOtp} noValidate className="mt-5 space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
-            <div className="sm:col-span-7">
-              <label
-                htmlFor="id-phone-input"
-                className="block text-xs font-medium text-[#0F1E36]"
-              >
-                Número de teléfono
-              </label>
-              <input
-                id="id-phone-input"
-                type="tel"
-                value={phoneInput}
-                disabled={isPhoneLocked}
-                onChange={(e) => setPhoneInput(e.target.value)}
-                placeholder="+58 412 555 1234"
-                className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] border border-[#CBD5E1] rounded-lg tabular-nums focus:outline-none focus:border-[#2B4C7E] disabled:bg-[#F8FAFC] disabled:text-[#475569] disabled:border-[#E2E8F0] disabled:cursor-not-allowed"
-              />
-            </div>
-            <div className="sm:col-span-5">
-              {isPhoneLocked ? (
-                <div className="w-full min-h-[44px] px-4 py-2.5 rounded-lg bg-[#E6F9FD] text-[#0086A8] text-xs font-semibold flex items-center justify-center gap-1.5">
-                  <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
-                  <span>Número validado</span>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={handleSendOtp}
-                  disabled={submittingStep === 'phone'}
-                  className="w-full min-h-[44px] px-4 py-2.5 rounded-lg border border-[#0F1E36] text-xs font-semibold text-[#0F1E36] hover:bg-[#F8FAFC] transition-colors disabled:opacity-50"
-                >
-                  {sentCode ? 'Reenviar código' : 'Enviar código de verificación'}
-                </button>
-              )}
-            </div>
-          </div>
-
-          {sentCode && !isPhoneLocked && (
-            <div className="rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] p-4 space-y-3">
-              <p className="text-xs text-[#0F1E36]">
-                Código enviado a <span className="font-semibold">{phoneInput}</span>.
-                Código de prueba:{' '}
-                <span
-                  data-testid="otp-demo-code"
-                  className="font-display font-bold text-[#2B4C7E] tabular-nums"
-                >
-                  {sentCode}
-                </span>
-              </p>
-              <div className="flex flex-col sm:flex-row gap-3">
-                <div className="flex-1">
-                  <label htmlFor="otp-code-input" className="sr-only">
-                    Código de 6 dígitos
-                  </label>
-                  <input
-                    id="otp-code-input"
-                    type="text"
-                    inputMode="numeric"
-                    maxLength={6}
-                    value={otpInput}
-                    onChange={(e) => setOtpInput(e.target.value)}
-                    placeholder="Ingresa los 6 dígitos"
-                    className="w-full min-h-[42px] px-3.5 py-2 text-sm text-[#0F1E36] bg-white border border-[#CBD5E1] rounded-lg tabular-nums focus:outline-none focus:border-[#2B4C7E]"
-                  />
-                </div>
-                <button
-                  type="submit"
-                  disabled={submittingStep === 'phone'}
-                  className="min-h-[42px] px-5 py-2 rounded-lg bg-[#00B4D8] hover:bg-[#00A2C4] text-[#0F1E36] text-xs font-semibold transition-colors whitespace-nowrap disabled:opacity-50"
-                >
-                  {submittingStep === 'phone' ? 'Guardando...' : 'Confirmar código'}
-                </button>
+        {/* 01. Cédula / Pasaporte */}
+        <form
+          id="doc-id_front"
+          onSubmit={handleDocumentSubmit}
+          noValidate
+          className="rounded-2xl border border-[#E2E8F0] bg-white p-5 sm:p-6 space-y-4 scroll-mt-24"
+        >
+          <div className="flex items-start justify-between gap-4 pb-3 border-b border-[#E2E8F0]">
+            <div className="flex items-start gap-3">
+              <div className="w-9 h-9 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] flex items-center justify-center text-[#0F1E36] shrink-0">
+                <IdCard className="w-4 h-4" aria-hidden="true" />
+              </div>
+              <div>
+                <h4 className="font-display text-base font-bold text-[#0F1E36]">
+                  01. Documento de identidad (Cédula o Pasaporte)
+                </h4>
+                <p className="text-xs text-[#64748B] mt-0.5">
+                  Foto nítida o PDF del documento oficial vigente.
+                </p>
               </div>
             </div>
-          )}
+            <StatusIndicator status={docStatus} />
+          </div>
 
-          {phoneError && (
-            <p role="alert" className="text-xs text-red-700">
-              {phoneError}
-            </p>
-          )}
-        </form>
-      </section>
-
-      {/* Method 2: ID / Passport */}
-      <section id="doc-id_front" className="rounded-2xl border border-[#E2E8F0] bg-white p-6 scroll-mt-24">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-[#E2E8F0]">
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] flex items-center justify-center text-[#2B4C7E] shrink-0">
-              <IdCard className="w-4 h-4" aria-hidden="true" />
-            </div>
-            <div>
-              <h3 className="font-display text-base font-bold text-[#0F1E36]">
-                02. Documento de identidad (Cédula o Pasaporte)
-              </h3>
-              <p className="text-xs text-[#64748B]">
-                Foto nítida del documento oficial vigente por ambos lados.
+          {isDocRejected && (
+            <div className="rounded-xl border border-red-200 bg-red-50 p-3.5 text-xs text-red-700">
+              <p className="font-semibold">Actualización solicitada por el administrador:</p>
+              <p className="mt-0.5">
+                {dbDocNotes?.['id_front'] || 'Por favor vuelve a cargar un documento vigente y legible.'}
               </p>
             </div>
-          </div>
-          <StatusIndicator status={docStatus} />
-        </div>
-
-        <form onSubmit={handleDocSubmit} noValidate className="mt-5 space-y-4">
-          {isDocRejected && (
-            <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-700">
-              <strong>Corrección solicitada por administración:</strong>{' '}
-              {dbDocNotes?.['id_front'] || 'Por favor adjunta una nueva foto nítida de tu documento.'}
-            </div>
           )}
+
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div>
-              <label
-                htmlFor="id-first-name"
-                className="block text-xs font-medium text-[#0F1E36]"
-              >
+              <label htmlFor="id-first-name" className="block text-xs font-medium text-[#0F1E36]">
                 Nombres
               </label>
               <input
                 id="id-first-name"
                 type="text"
-                value={firstName}
                 disabled={isDocLocked}
+                value={firstName}
                 onChange={(e) => setFirstName(e.target.value)}
                 placeholder="Ej. María José"
-                className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#2B4C7E] disabled:bg-[#F8FAFC] disabled:text-[#475569] disabled:border-[#E2E8F0] disabled:cursor-not-allowed"
+                className="mt-1.5 w-full min-h-[42px] px-3 py-2 text-sm text-[#0F1E36] border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#2B4C7E] disabled:bg-[#F8FAFC] disabled:text-[#64748B]"
               />
               {docErrors.firstName && (
-                <p role="alert" className="mt-1 text-xs text-red-700">
-                  {docErrors.firstName}
-                </p>
+                <p role="alert" className="mt-1 text-xs text-red-700">{docErrors.firstName}</p>
               )}
             </div>
 
             <div>
-              <label
-                htmlFor="id-last-name"
-                className="block text-xs font-medium text-[#0F1E36]"
-              >
+              <label htmlFor="id-last-name" className="block text-xs font-medium text-[#0F1E36]">
                 Apellidos
               </label>
               <input
                 id="id-last-name"
                 type="text"
-                value={lastName}
                 disabled={isDocLocked}
+                value={lastName}
                 onChange={(e) => setLastName(e.target.value)}
                 placeholder="Ej. González Pérez"
-                className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#2B4C7E] disabled:bg-[#F8FAFC] disabled:text-[#475569] disabled:border-[#E2E8F0] disabled:cursor-not-allowed"
+                className="mt-1.5 w-full min-h-[42px] px-3 py-2 text-sm text-[#0F1E36] border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#2B4C7E] disabled:bg-[#F8FAFC] disabled:text-[#64748B]"
               />
               {docErrors.lastName && (
-                <p role="alert" className="mt-1 text-xs text-red-700">
-                  {docErrors.lastName}
-                </p>
+                <p role="alert" className="mt-1 text-xs text-red-700">{docErrors.lastName}</p>
               )}
             </div>
 
             <div>
-              <label
-                htmlFor="id-birth-date"
-                className="block text-xs font-medium text-[#0F1E36]"
-              >
+              <label htmlFor="id-birth-date" className="block text-xs font-medium text-[#0F1E36]">
                 Fecha de nacimiento (mín. 21 años)
               </label>
               <input
                 id="id-birth-date"
                 type="date"
-                value={birthDate}
                 disabled={isDocLocked}
+                value={birthDate}
                 onChange={(e) => setBirthDate(e.target.value)}
-                className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] border border-[#CBD5E1] rounded-lg tabular-nums focus:outline-none focus:border-[#2B4C7E] disabled:bg-[#F8FAFC] disabled:text-[#475569] disabled:border-[#E2E8F0] disabled:cursor-not-allowed"
+                className="mt-1.5 w-full min-h-[42px] px-3 py-2 text-sm text-[#0F1E36] border border-[#CBD5E1] rounded-lg tabular-nums focus:outline-none focus:border-[#2B4C7E] disabled:bg-[#F8FAFC] disabled:text-[#64748B]"
               />
               {docErrors.birthDate && (
-                <p role="alert" className="mt-1 text-xs text-red-700">
-                  {docErrors.birthDate}
-                </p>
+                <p role="alert" className="mt-1 text-xs text-red-700">{docErrors.birthDate}</p>
               )}
             </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div>
-              <label
-                htmlFor="id-doc-type"
-                className="block text-xs font-medium text-[#0F1E36]"
-              >
+              <label htmlFor="id-doc-type" className="block text-xs font-medium text-[#0F1E36]">
                 Tipo de documento
               </label>
               <select
                 id="id-doc-type"
-                value={docType}
                 disabled={isDocLocked}
-                onChange={(e) =>
-                  setDocType(e.target.value as 'Cédula' | 'Pasaporte')
-                }
-                className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] bg-white border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#2B4C7E] disabled:bg-[#F8FAFC] disabled:text-[#475569] disabled:border-[#E2E8F0] disabled:cursor-not-allowed"
+                value={docType}
+                onChange={(e) => setDocType(e.target.value as 'Cédula' | 'Pasaporte')}
+                className="mt-1.5 w-full min-h-[42px] px-3 py-2 text-sm text-[#0F1E36] bg-white border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#2B4C7E] disabled:bg-[#F8FAFC] disabled:text-[#64748B]"
               >
                 <option value="Cédula">Cédula de identidad</option>
                 <option value="Pasaporte">Pasaporte</option>
@@ -790,101 +858,81 @@ export default function IdentityVerificationSection({
             </div>
 
             <div>
-              <label
-                htmlFor="id-doc-number"
-                className="block text-xs font-medium text-[#0F1E36]"
-              >
+              <label htmlFor="id-doc-number" className="block text-xs font-medium text-[#0F1E36]">
                 Número de documento
               </label>
               <input
                 id="id-doc-number"
                 type="text"
-                value={docNumber}
                 disabled={isDocLocked}
+                value={docNumber}
                 onChange={(e) => setDocNumber(e.target.value)}
                 placeholder="Ej. V-19482711"
-                className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#2B4C7E] disabled:bg-[#F8FAFC] disabled:text-[#475569] disabled:border-[#E2E8F0] disabled:cursor-not-allowed"
+                className="mt-1.5 w-full min-h-[42px] px-3 py-2 text-sm text-[#0F1E36] border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#2B4C7E] disabled:bg-[#F8FAFC] disabled:text-[#64748B]"
               />
               {docErrors.docNumber && (
-                <p role="alert" className="mt-1 text-xs text-red-700">
-                  {docErrors.docNumber}
-                </p>
+                <p role="alert" className="mt-1 text-xs text-red-700">{docErrors.docNumber}</p>
               )}
             </div>
 
             <div>
-              <label
-                htmlFor="id-doc-expiry"
-                className="block text-xs font-medium text-[#0F1E36]"
-              >
+              <label htmlFor="id-doc-expiry" className="block text-xs font-medium text-[#0F1E36]">
                 Fecha de vencimiento
               </label>
               <input
                 id="id-doc-expiry"
                 type="date"
                 min={todayISO}
-                value={docExpiry}
                 disabled={isDocLocked}
+                value={docExpiry}
                 onChange={(e) => setDocExpiry(e.target.value)}
-                className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] border border-[#CBD5E1] rounded-lg tabular-nums focus:outline-none focus:border-[#2B4C7E] disabled:bg-[#F8FAFC] disabled:text-[#475569] disabled:border-[#E2E8F0] disabled:cursor-not-allowed"
+                className="mt-1.5 w-full min-h-[42px] px-3 py-2 text-sm text-[#0F1E36] border border-[#CBD5E1] rounded-lg tabular-nums focus:outline-none focus:border-[#2B4C7E] disabled:bg-[#F8FAFC] disabled:text-[#64748B]"
               />
               {docErrors.expiryDate && (
-                <p role="alert" className="mt-1 text-xs text-red-700">
-                  {docErrors.expiryDate}
-                </p>
+                <p role="alert" className="mt-1 text-xs text-red-700">{docErrors.expiryDate}</p>
               )}
             </div>
           </div>
 
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-1">
-            <div className="flex-1">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
+            <div>
               <label
                 htmlFor="id-doc-file"
-                className={`inline-flex items-center gap-2 min-h-[42px] px-4 py-2 rounded-lg border border-dashed text-xs font-medium bg-[#F8FAFC] ${
+                className={`inline-flex items-center gap-2 min-h-[40px] px-4 py-2 rounded-lg border border-dashed text-xs font-medium transition-colors ${
                   isDocLocked
-                    ? 'border-[#CBD5E1] text-[#64748B] cursor-not-allowed opacity-80 pointer-events-none'
-                    : 'border-[#94A3B8] hover:border-[#2B4C7E] text-[#0F1E36] cursor-pointer'
+                    ? 'border-[#E2E8F0] bg-[#F8FAFC] text-[#64748B] cursor-not-allowed'
+                    : 'border-[#CBD5E1] bg-[#F8FAFC] hover:border-[#2B4C7E] text-[#0F1E36] cursor-pointer'
                 }`}
               >
                 <Upload className="w-4 h-4 text-[#2B4C7E]" aria-hidden="true" />
-                <span>
-                  {docFile ? `Archivo: ${docFile}` : 'Adjuntar foto o PDF del documento'}
-                </span>
+                <span>{docFile ? `Archivo: ${docFile}` : 'Adjuntar foto o PDF del documento'}</span>
               </label>
               <input
                 id="id-doc-file"
                 type="file"
-                disabled={isDocLocked}
                 accept="image/*,.pdf"
+                disabled={isDocLocked}
                 onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (file) {
-                    setDocFile(file.name);
-                    setDocRawFile(file);
-                  }
+                  const file = e.target.files?.[0] ?? null;
+                  setDocRawFile(file);
+                  setDocFile(file ? file.name : '');
                 }}
                 className="sr-only"
               />
               {docErrors.fileName && (
-                <p role="alert" className="mt-1 text-xs text-red-700">
-                  {docErrors.fileName}
-                </p>
+                <p role="alert" className="mt-1 text-xs text-red-700">{docErrors.fileName}</p>
               )}
             </div>
 
             <button
               type="submit"
-              disabled={
-                submittingStep === 'document' ||
-                docStatus === 'en_revision' ||
+              disabled={submittingStep === 'document' || isDocLocked}
+              className={`min-h-[42px] px-5 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                 docStatus === 'verificado'
-              }
-              className={`min-h-[44px] px-5 py-2.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                docStatus === 'verificado'
-                  ? 'bg-[#E6F9FD] text-[#0086A8] cursor-default'
-                  : docStatus === 'en_revision' || submittingStep === 'document'
-                    ? 'bg-[#E2E8F0] text-[#64748B] cursor-not-allowed'
-                    : 'bg-[#0F1E36] hover:bg-[#2B4C7E] text-white'
+                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 cursor-default'
+                  : docStatus === 'en_revision'
+                    ? 'bg-[#E2E8F0] text-[#475569] cursor-not-allowed'
+                    : 'bg-[#0F1E36] hover:bg-[#2B4C7E] text-white disabled:opacity-60'
               }`}
             >
               {submittingStep === 'document'
@@ -892,228 +940,385 @@ export default function IdentityVerificationSection({
                 : docStatus === 'verificado'
                   ? 'Aprobado'
                   : docStatus === 'en_revision'
-                    ? 'Enviado — En revisión'
+                    ? 'Enviado (en revisión)'
                     : isDocRejected
-                      ? 'Reenviar documento a validación'
-                      : 'Enviar documento a validación'}
+                      ? 'Reenviar documento'
+                      : 'Enviar documento'}
+            </button>
+          </div>
+        </form>
+
+        {/* 02. Selfie en vivo sosteniendo Cédula (SOLO CÁMARA, CON METADATOS) */}
+        <form
+          id="doc-selfie_with_id"
+          onSubmit={handleSelfieSubmit}
+          noValidate
+          className="rounded-2xl border border-[#E2E8F0] bg-white p-5 sm:p-6 space-y-4 scroll-mt-24"
+        >
+          <div className="flex items-start justify-between gap-4 pb-3 border-b border-[#E2E8F0]">
+            <div className="flex items-start gap-3">
+              <div className="w-9 h-9 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] flex items-center justify-center text-[#0F1E36] shrink-0">
+                <Camera className="w-4 h-4" aria-hidden="true" />
+              </div>
+              <div>
+                <h4 className="font-display text-base font-bold text-[#0F1E36]">
+                  02. Selfie en vivo sosteniendo tu documento de identidad
+                </h4>
+                <p className="text-xs text-[#64748B] mt-0.5">
+                  Tómala en caliente con la cámara del dispositivo. No se permiten fotos cargadas
+                  desde la galería; se capturan metadatos automáticos de fecha y hora.
+                </p>
+              </div>
+            </div>
+            <StatusIndicator status={selfieStatus} />
+          </div>
+
+          {isSelfieRejected && (
+            <div className="rounded-xl border border-red-200 bg-red-50 p-3.5 text-xs text-red-700">
+              <p className="font-semibold">Actualización solicitada por el administrador:</p>
+              <p className="mt-0.5">
+                {dbDocNotes?.['selfie_with_id'] ||
+                  'Por favor vuelve a tomar tu selfie en vivo sosteniendo el documento de forma legible.'}
+              </p>
+            </div>
+          )}
+
+          <LiveSelfieCapture
+            disabled={isSelfieLocked}
+            capturedFileName={selfieFile}
+            capturedMetadata={selfieMetadata}
+            onCapture={({ file, metadata }) => {
+              setSelfieRawFile(file);
+              setSelfieFile(file.name);
+              setSelfieMetadata(metadata);
+              setSelfieErrors({});
+            }}
+          />
+
+          {selfieErrors.selfieFileName && (
+            <p role="alert" className="text-xs text-red-700 font-medium">
+              {selfieErrors.selfieFileName}
+            </p>
+          )}
+
+          <div className="flex justify-end pt-1">
+            <button
+              type="submit"
+              disabled={submittingStep === 'selfie' || isSelfieLocked}
+              className={`min-h-[42px] px-5 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                selfieStatus === 'verificado'
+                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 cursor-default'
+                  : selfieStatus === 'en_revision'
+                    ? 'bg-[#E2E8F0] text-[#475569] cursor-not-allowed'
+                    : 'bg-[#0F1E36] hover:bg-[#2B4C7E] text-white disabled:opacity-60'
+              }`}
+            >
+              {submittingStep === 'selfie'
+                ? 'Enviando selfie...'
+                : selfieStatus === 'verificado'
+                  ? 'Aprobado'
+                  : selfieStatus === 'en_revision'
+                    ? 'Enviado (en revisión)'
+                    : isSelfieRejected
+                      ? 'Reenviar selfie en vivo'
+                      : 'Enviar selfie en vivo'}
             </button>
           </div>
         </form>
       </section>
 
-      {/* Method 3: Driver's License */}
-      <section id="doc-license_front" className="rounded-2xl border border-[#E2E8F0] bg-white p-6 scroll-mt-24">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-[#E2E8F0]">
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] flex items-center justify-center text-[#2B4C7E] shrink-0">
-              <CreditCard className="w-4 h-4" aria-hidden="true" />
-            </div>
+      {/* ==================================================================== */}
+      {/* ETAPA 2 — NIVEL 2: CONDUCCIÓN (HABILITA ALQUILAR VEHÍCULOS)          */}
+      {/* ==================================================================== */}
+      <section id="nivel-2" className="space-y-4 scroll-mt-24 pt-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#E2E8F0]">
+          <div className="flex items-center gap-2">
+            <CreditCard className="w-5 h-5 text-[#2B4C7E]" aria-hidden="true" />
             <div>
-              <h3 className="font-display text-base font-bold text-[#0F1E36]">
-                03. Licencia de conducir vigente
+              <h3 className="font-display text-lg font-bold text-[#0F1E36]">
+                Etapa 2 — Validación de Conducción (Nivel 2)
               </h3>
               <p className="text-xs text-[#64748B]">
-                Requerida para conducir cualquier vehículo reservado en RUEDALO.
+                Requerida únicamente para <strong>alquilar y reservar vehículos</strong>. Si solo
+                deseas publicar como anfitrión, no necesitas completarla.
               </p>
             </div>
           </div>
-          <StatusIndicator status={licStatus} />
+          <StageStatusBadge status={dbDrivingStatus} />
         </div>
 
+        {/* 03. Licencia de conducir vigente (Frente y Reverso · SOLO IMAGEN) */}
         <form
+          id="doc-license_front"
           onSubmit={handleLicenseSubmit}
           noValidate
-          className="mt-5 space-y-4"
+          className="rounded-2xl border border-[#E2E8F0] bg-white p-5 sm:p-6 space-y-4 scroll-mt-24"
         >
-          {isLicRejected && (
-            <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-700">
-              <strong>Corrección solicitada por administración:</strong>{' '}
-              {dbDocNotes?.['license_front'] || 'Por favor adjunta una nueva foto legible de tu licencia.'}
+          <div id="doc-license_back" className="flex items-start justify-between gap-4 pb-3 border-b border-[#E2E8F0]">
+            <div className="flex items-start gap-3">
+              <div className="w-9 h-9 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] flex items-center justify-center text-[#0F1E36] shrink-0">
+                <CreditCard className="w-4 h-4" aria-hidden="true" />
+              </div>
+              <div>
+                <h4 className="font-display text-base font-bold text-[#0F1E36]">
+                  03. Licencia de conducir vigente (Frontal y Reverso)
+                </h4>
+                <p className="text-xs text-[#64748B] mt-0.5">
+                  Adjunta <strong>ambos lados</strong> en formato de imagen (JPG, PNG o WebP).{' '}
+                  <strong>No se aceptan archivos PDF.</strong>
+                </p>
+              </div>
+            </div>
+            <StatusIndicator status={licCombinedStatus} />
+          </div>
+
+          {(isLicFrontRejected || isLicBackRejected) && (
+            <div className="rounded-xl border border-red-200 bg-red-50 p-3.5 text-xs text-red-700 space-y-1">
+              <p className="font-semibold">Actualización solicitada por el administrador:</p>
+              {isLicFrontRejected && (
+                <p>
+                  <strong>Frontal:</strong>{' '}
+                  {dbDocNotes?.['license_front'] || 'Sube nuevamente la foto frontal legible.'}
+                </p>
+              )}
+              {isLicBackRejected && (
+                <p>
+                  <strong>Reverso:</strong>{' '}
+                  {dbDocNotes?.['license_back'] || 'Sube nuevamente la foto del reverso legible.'}
+                </p>
+              )}
             </div>
           )}
+
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div>
-              <label
-                htmlFor="lic-number"
-                className="block text-xs font-medium text-[#0F1E36]"
-              >
+              <label htmlFor="lic-number" className="block text-xs font-medium text-[#0F1E36]">
                 Número de licencia
               </label>
               <input
                 id="lic-number"
                 type="text"
+                disabled={isLicAllLocked}
                 value={licNumber}
-                disabled={isLicLocked}
                 onChange={(e) => setLicNumber(e.target.value)}
                 placeholder="Ej. LIC-19482711"
-                className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#2B4C7E] disabled:bg-[#F8FAFC] disabled:text-[#475569] disabled:border-[#E2E8F0] disabled:cursor-not-allowed"
+                className="mt-1.5 w-full min-h-[42px] px-3 py-2 text-sm text-[#0F1E36] border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#2B4C7E] disabled:bg-[#F8FAFC] disabled:text-[#64748B]"
               />
               {licErrors.licenseNumber && (
-                <p role="alert" className="mt-1 text-xs text-red-700">
-                  {licErrors.licenseNumber}
-                </p>
+                <p role="alert" className="mt-1 text-xs text-red-700">{licErrors.licenseNumber}</p>
               )}
             </div>
 
             <div>
-              <label
-                htmlFor="lic-grade"
-                className="block text-xs font-medium text-[#0F1E36]"
-              >
+              <label htmlFor="lic-grade" className="block text-xs font-medium text-[#0F1E36]">
                 Grado / Tipo
               </label>
               <select
                 id="lic-grade"
+                disabled={isLicAllLocked}
                 value={licGrade}
-                disabled={isLicLocked}
-                onChange={(e) =>
-                  setLicGrade(e.target.value as DriverLicenseStep['grade'])
-                }
-                className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] bg-white border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#2B4C7E] disabled:bg-[#F8FAFC] disabled:text-[#475569] disabled:border-[#E2E8F0] disabled:cursor-not-allowed"
+                onChange={(e) => setLicGrade(e.target.value as DriverLicenseStep['grade'])}
+                className="mt-1.5 w-full min-h-[42px] px-3 py-2 text-sm text-[#0F1E36] bg-white border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#2B4C7E] disabled:bg-[#F8FAFC] disabled:text-[#64748B]"
               >
                 <option value="3er grado">3er grado (Particular)</option>
                 <option value="4to grado">4to grado</option>
                 <option value="5to grado">5to grado</option>
-                <option value="Internacional">Licencia internacional</option>
+                <option value="Internacional">Permiso internacional</option>
               </select>
             </div>
 
             <div>
-              <label
-                htmlFor="lic-expiry"
-                className="block text-xs font-medium text-[#0F1E36]"
-              >
-                Vencimiento
+              <label htmlFor="lic-expiry" className="block text-xs font-medium text-[#0F1E36]">
+                Fecha de vencimiento
               </label>
               <input
                 id="lic-expiry"
                 type="date"
                 min={todayISO}
+                disabled={isLicAllLocked}
                 value={licExpiry}
-                disabled={isLicLocked}
                 onChange={(e) => setLicExpiry(e.target.value)}
-                className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] border border-[#CBD5E1] rounded-lg tabular-nums focus:outline-none focus:border-[#2B4C7E] disabled:bg-[#F8FAFC] disabled:text-[#475569] disabled:border-[#E2E8F0] disabled:cursor-not-allowed"
+                className="mt-1.5 w-full min-h-[42px] px-3 py-2 text-sm text-[#0F1E36] border border-[#CBD5E1] rounded-lg tabular-nums focus:outline-none focus:border-[#2B4C7E] disabled:bg-[#F8FAFC] disabled:text-[#64748B]"
               />
               {licErrors.expiryDate && (
-                <p role="alert" className="mt-1 text-xs text-red-700">
-                  {licErrors.expiryDate}
-                </p>
+                <p role="alert" className="mt-1 text-xs text-red-700">{licErrors.expiryDate}</p>
               )}
             </div>
           </div>
 
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-1">
-            <div className="flex-1">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
+            {/* Frontal */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="font-medium text-[#0F1E36]">Foto Frontal (solo imagen)</span>
+                <StatusIndicator status={licFrontStatus} />
+              </div>
               <label
-                htmlFor="lic-file"
-                className={`inline-flex items-center gap-2 min-h-[42px] px-4 py-2 rounded-lg border border-dashed text-xs font-medium bg-[#F8FAFC] ${
-                  isLicLocked
-                    ? 'border-[#CBD5E1] text-[#64748B] cursor-not-allowed opacity-80 pointer-events-none'
-                    : 'border-[#94A3B8] hover:border-[#2B4C7E] text-[#0F1E36] cursor-pointer'
+                htmlFor="lic-front-file"
+                className={`flex items-center gap-2 min-h-[44px] px-3.5 py-2 rounded-lg border border-dashed text-xs font-medium transition-colors ${
+                  isLicFrontLocked
+                    ? 'border-[#E2E8F0] bg-[#F8FAFC] text-[#64748B] cursor-not-allowed'
+                    : 'border-[#CBD5E1] bg-[#F8FAFC] hover:border-[#2B4C7E] text-[#0F1E36] cursor-pointer'
                 }`}
               >
-                <Upload className="w-4 h-4 text-[#2B4C7E]" aria-hidden="true" />
-                <span>
-                  {licFile ? `Archivo: ${licFile}` : 'Adjuntar foto de licencia vigente'}
+                <Upload className="w-4 h-4 text-[#2B4C7E] shrink-0" aria-hidden="true" />
+                <span className="truncate">
+                  {licFrontFile ? `Frontal: ${licFrontFile}` : 'Subir foto frontal (JPG, PNG, WebP)'}
                 </span>
               </label>
               <input
-                id="lic-file"
+                id="lic-front-file"
                 type="file"
-                disabled={isLicLocked}
-                accept="image/*,.pdf"
+                accept="image/jpeg,image/png,image/webp"
+                disabled={isLicFrontLocked}
                 onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (file) {
-                    setLicFile(file.name);
-                    setLicRawFile(file);
+                  const file = e.target.files?.[0] ?? null;
+                  if (file && !isAllowedImageFile(file.name, file.type)) {
+                    setLicErrors((prev) => ({
+                      ...prev,
+                      fileName: 'Solo se permiten imágenes (JPG, PNG o WebP). No se acepta PDF.',
+                    }));
+                    setLicFrontRawFile(null);
+                    setLicFrontFile('');
+                    return;
                   }
+                  setLicFrontRawFile(file);
+                  setLicFrontFile(file ? file.name : '');
+                  setLicErrors((prev) => {
+                    const next = { ...prev };
+                    delete next.fileName;
+                    return next;
+                  });
                 }}
                 className="sr-only"
               />
               {licErrors.fileName && (
-                <p role="alert" className="mt-1 text-xs text-red-700">
-                  {licErrors.fileName}
-                </p>
+                <p role="alert" className="text-xs text-red-700">{licErrors.fileName}</p>
               )}
             </div>
 
+            {/* Reverso */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="font-medium text-[#0F1E36]">Foto Reverso (solo imagen)</span>
+                <StatusIndicator status={licBackStatus} />
+              </div>
+              <label
+                htmlFor="lic-back-file"
+                className={`flex items-center gap-2 min-h-[44px] px-3.5 py-2 rounded-lg border border-dashed text-xs font-medium transition-colors ${
+                  isLicBackLocked
+                    ? 'border-[#E2E8F0] bg-[#F8FAFC] text-[#64748B] cursor-not-allowed'
+                    : 'border-[#CBD5E1] bg-[#F8FAFC] hover:border-[#2B4C7E] text-[#0F1E36] cursor-pointer'
+                }`}
+              >
+                <Upload className="w-4 h-4 text-[#2B4C7E] shrink-0" aria-hidden="true" />
+                <span className="truncate">
+                  {licBackFile ? `Reverso: ${licBackFile}` : 'Subir foto reverso (JPG, PNG, WebP)'}
+                </span>
+              </label>
+              <input
+                id="lic-back-file"
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                disabled={isLicBackLocked}
+                onChange={(e) => {
+                  const file = e.target.files?.[0] ?? null;
+                  if (file && !isAllowedImageFile(file.name, file.type)) {
+                    setLicErrors((prev) => ({
+                      ...prev,
+                      backFileName: 'Solo se permiten imágenes (JPG, PNG o WebP). No se acepta PDF.',
+                    }));
+                    setLicBackRawFile(null);
+                    setLicBackFile('');
+                    return;
+                  }
+                  setLicBackRawFile(file);
+                  setLicBackFile(file ? file.name : '');
+                  setLicErrors((prev) => {
+                    const next = { ...prev };
+                    delete next.backFileName;
+                    return next;
+                  });
+                }}
+                className="sr-only"
+              />
+              {licErrors.backFileName && (
+                <p role="alert" className="text-xs text-red-700">{licErrors.backFileName}</p>
+              )}
+            </div>
+          </div>
+
+          <div className="flex justify-end pt-1">
             <button
               type="submit"
-              disabled={
-                submittingStep === 'license' ||
-                licStatus === 'en_revision' ||
-                licStatus === 'verificado'
-              }
-              className={`min-h-[44px] px-5 py-2.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                licStatus === 'verificado'
-                  ? 'bg-[#E6F9FD] text-[#0086A8] cursor-default'
-                  : licStatus === 'en_revision' || submittingStep === 'license'
-                    ? 'bg-[#E2E8F0] text-[#64748B] cursor-not-allowed'
-                    : 'bg-[#0F1E36] hover:bg-[#2B4C7E] text-white'
+              disabled={submittingStep === 'license' || isLicAllLocked}
+              className={`min-h-[42px] px-5 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                licCombinedStatus === 'verificado'
+                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 cursor-default'
+                  : isLicAllLocked
+                    ? 'bg-[#E2E8F0] text-[#475569] cursor-not-allowed'
+                    : 'bg-[#0F1E36] hover:bg-[#2B4C7E] text-white disabled:opacity-60'
               }`}
             >
               {submittingStep === 'license'
                 ? 'Enviando...'
-                : licStatus === 'verificado'
+                : licCombinedStatus === 'verificado'
                   ? 'Aprobado'
-                  : licStatus === 'en_revision'
-                    ? 'Enviado — En revisión'
-                    : isLicRejected
-                      ? 'Reenviar licencia a validación'
-                      : 'Enviar licencia a validación'}
+                  : isLicAllLocked
+                    ? 'Enviado (en revisión)'
+                    : isLicFrontRejected || isLicBackRejected
+                      ? 'Reenviar licencia'
+                      : 'Enviar licencia (ambos lados)'}
             </button>
           </div>
         </form>
-      </section>
 
-      {/* Method 4: Medical Certificate + Biometric Selfie */}
-      <section id="doc-selfie_with_id" className="rounded-2xl border border-[#E2E8F0] bg-white p-6 scroll-mt-24">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-[#E2E8F0]">
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] flex items-center justify-center text-[#2B4C7E] shrink-0">
-              <Camera className="w-4 h-4" aria-hidden="true" />
-            </div>
-            <div>
-              <h3 className="font-display text-base font-bold text-[#0F1E36]">
-                04. Certificado médico vial y selfie biométrica
-              </h3>
-              <p className="text-xs text-[#64748B]">
-                Adjunta tu selfie sosteniendo tu documento junto al certificado
-                médico vial vigente.
-              </p>
-            </div>
-          </div>
-          <StatusIndicator status={selfieStatus} />
-        </div>
-
+        {/* 04. Certificado médico vial vigente */}
         <form
+          id="doc-medical_cert"
           onSubmit={handleMedicalSubmit}
           noValidate
-          className="mt-5 space-y-4"
+          className="rounded-2xl border border-[#E2E8F0] bg-white p-5 sm:p-6 space-y-4 scroll-mt-24"
         >
-          {isSelfieRejected && (
-            <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-700">
-              <strong>Corrección solicitada por administración:</strong>{' '}
-              {dbDocNotes?.['selfie_with_id'] || 'Por favor adjunta una nueva selfie y certificado médico vial.'}
+          <div className="flex items-start justify-between gap-4 pb-3 border-b border-[#E2E8F0]">
+            <div className="flex items-start gap-3">
+              <div className="w-9 h-9 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] flex items-center justify-center text-[#0F1E36] shrink-0">
+                <FileHeart className="w-4 h-4" aria-hidden="true" />
+              </div>
+              <div>
+                <h4 className="font-display text-base font-bold text-[#0F1E36]">
+                  04. Certificado médico vial vigente
+                </h4>
+                <p className="text-xs text-[#64748B] mt-0.5">
+                  Requisito vial vigente para habilitar el alquiler de vehículos.
+                </p>
+              </div>
+            </div>
+            <StatusIndicator status={medStatus} />
+          </div>
+
+          {isMedRejected && (
+            <div className="rounded-xl border border-red-200 bg-red-50 p-3.5 text-xs text-red-700">
+              <p className="font-semibold">Actualización solicitada por el administrador:</p>
+              <p className="mt-0.5">
+                {dbDocNotes?.['medical_cert'] || 'Por favor sube un certificado médico vial vigente y legible.'}
+              </p>
             </div>
           )}
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label
-                htmlFor="med-number"
-                className="block text-xs font-medium text-[#0F1E36]"
-              >
-                Número de certificado médico vial
+              <label htmlFor="med-number" className="block text-xs font-medium text-[#0F1E36]">
+                Número de certificado médico
               </label>
               <input
                 id="med-number"
                 type="text"
+                disabled={isMedLocked}
                 value={medNumber}
-                disabled={isSelfieLocked}
                 onChange={(e) => setMedNumber(e.target.value)}
-                placeholder={isSelfieLocked ? 'Registrado en expediente' : 'Ej. CM-902418'}
-                className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#2B4C7E] disabled:bg-[#F8FAFC] disabled:text-[#475569] disabled:border-[#E2E8F0] disabled:cursor-not-allowed"
+                placeholder="Ej. CMV-88412"
+                className="mt-1.5 w-full min-h-[42px] px-3 py-2 text-sm text-[#0F1E36] border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#2B4C7E] disabled:bg-[#F8FAFC] disabled:text-[#64748B]"
               />
               {medErrors.medicalCertNumber && (
                 <p role="alert" className="mt-1 text-xs text-red-700">
@@ -1123,20 +1328,17 @@ export default function IdentityVerificationSection({
             </div>
 
             <div>
-              <label
-                htmlFor="med-expiry"
-                className="block text-xs font-medium text-[#0F1E36]"
-              >
-                Vencimiento del certificado
+              <label htmlFor="med-expiry" className="block text-xs font-medium text-[#0F1E36]">
+                Fecha de vencimiento
               </label>
               <input
                 id="med-expiry"
                 type="date"
                 min={todayISO}
+                disabled={isMedLocked}
                 value={medExpiry}
-                disabled={isSelfieLocked}
                 onChange={(e) => setMedExpiry(e.target.value)}
-                className="mt-1.5 w-full min-h-[44px] px-3.5 py-2 text-sm text-[#0F1E36] border border-[#CBD5E1] rounded-lg tabular-nums focus:outline-none focus:border-[#2B4C7E] disabled:bg-[#F8FAFC] disabled:text-[#475569] disabled:border-[#E2E8F0] disabled:cursor-not-allowed"
+                className="mt-1.5 w-full min-h-[42px] px-3 py-2 text-sm text-[#0F1E36] border border-[#CBD5E1] rounded-lg tabular-nums focus:outline-none focus:border-[#2B4C7E] disabled:bg-[#F8FAFC] disabled:text-[#64748B]"
               />
               {medErrors.medicalExpiryDate && (
                 <p role="alert" className="mt-1 text-xs text-red-700">
@@ -1146,69 +1348,56 @@ export default function IdentityVerificationSection({
             </div>
           </div>
 
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-1">
-            <div className="flex-1">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
+            <div>
               <label
-                htmlFor="selfie-file"
-                className={`inline-flex items-center gap-2 min-h-[42px] px-4 py-2 rounded-lg border border-dashed text-xs font-medium bg-[#F8FAFC] ${
-                  isSelfieLocked
-                    ? 'border-[#CBD5E1] text-[#64748B] cursor-not-allowed opacity-80 pointer-events-none'
-                    : 'border-[#94A3B8] hover:border-[#2B4C7E] text-[#0F1E36] cursor-pointer'
+                htmlFor="med-file"
+                className={`inline-flex items-center gap-2 min-h-[40px] px-4 py-2 rounded-lg border border-dashed text-xs font-medium transition-colors ${
+                  isMedLocked
+                    ? 'border-[#E2E8F0] bg-[#F8FAFC] text-[#64748B] cursor-not-allowed'
+                    : 'border-[#CBD5E1] bg-[#F8FAFC] hover:border-[#2B4C7E] text-[#0F1E36] cursor-pointer'
                 }`}
               >
-                <Camera className="w-4 h-4 text-[#2B4C7E]" aria-hidden="true" />
-                <span>
-                  {selfieFile
-                    ? `Selfie cargada: ${selfieFile}`
-                    : 'Subir selfie con documento'}
-                </span>
+                <Upload className="w-4 h-4 text-[#2B4C7E]" aria-hidden="true" />
+                <span>{medFile ? `Archivo: ${medFile}` : 'Adjuntar certificado médico (imagen o PDF)'}</span>
               </label>
               <input
-                id="selfie-file"
+                id="med-file"
                 type="file"
-                disabled={isSelfieLocked}
-                accept="image/*"
-                capture="user"
+                accept="image/*,.pdf"
+                disabled={isMedLocked}
                 onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (file) {
-                    setSelfieFile(file.name);
-                    setSelfieRawFile(file);
-                  }
+                  const file = e.target.files?.[0] ?? null;
+                  setMedRawFile(file);
+                  setMedFile(file ? file.name : '');
                 }}
                 className="sr-only"
               />
-              {medErrors.selfieFileName && (
-                <p role="alert" className="mt-1 text-xs text-red-700">
-                  {medErrors.selfieFileName}
-                </p>
+              {medErrors.fileName && (
+                <p role="alert" className="mt-1 text-xs text-red-700">{medErrors.fileName}</p>
               )}
             </div>
 
             <button
               type="submit"
-              disabled={
-                submittingStep === 'selfie' ||
-                selfieStatus === 'en_revision' ||
-                selfieStatus === 'verificado'
-              }
-              className={`min-h-[44px] px-5 py-2.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                selfieStatus === 'verificado'
-                  ? 'bg-[#E6F9FD] text-[#0086A8] cursor-default'
-                  : selfieStatus === 'en_revision' || submittingStep === 'selfie'
-                    ? 'bg-[#E2E8F0] text-[#64748B] cursor-not-allowed'
-                    : 'bg-[#0F1E36] hover:bg-[#2B4C7E] text-white'
+              disabled={submittingStep === 'medical' || isMedLocked}
+              className={`min-h-[42px] px-5 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                medStatus === 'verificado'
+                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 cursor-default'
+                  : medStatus === 'en_revision'
+                    ? 'bg-[#E2E8F0] text-[#475569] cursor-not-allowed'
+                    : 'bg-[#0F1E36] hover:bg-[#2B4C7E] text-white disabled:opacity-60'
               }`}
             >
-              {submittingStep === 'selfie'
+              {submittingStep === 'medical'
                 ? 'Enviando...'
-                : selfieStatus === 'verificado'
+                : medStatus === 'verificado'
                   ? 'Aprobado'
-                  : selfieStatus === 'en_revision'
-                    ? 'Enviado — En revisión'
-                    : isSelfieRejected
-                      ? 'Reenviar selfie y certificado'
-                      : 'Enviar selfie y certificado'}
+                  : medStatus === 'en_revision'
+                    ? 'Enviado (en revisión)'
+                    : isMedRejected
+                      ? 'Reenviar certificado'
+                      : 'Enviar certificado médico'}
             </button>
           </div>
         </form>

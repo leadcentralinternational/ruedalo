@@ -149,10 +149,14 @@ export async function GET(
     const kycDocuments = Array.from(latestKycMap.values()).map((d) => ({
       id: d.id,
       docType: d.doc_type,
+      stage: ['id_front', 'id_back', 'selfie_with_id'].includes(d.doc_type)
+        ? ('nivel_1' as const)
+        : ('nivel_2' as const),
       label: getDocTypeLabel(d.doc_type),
       status: d.status,
       expiresAt: (d as { expires_at?: string | null }).expires_at ?? null,
       reviewerNote: (d as { reviewer_note?: string | null }).reviewer_note ?? null,
+      metadata: (d as { metadata_json?: Record<string, unknown> | null }).metadata_json ?? null,
       storagePath: d.storage_path,
       fileName: d.storage_path.split('/').pop() ?? d.storage_path,
       createdAt: d.created_at,
@@ -304,7 +308,12 @@ export async function GET(
           driverLicenseNumber: client.driver_license_number ?? null,
           driverLicenseGrade: client.driver_license_grade ?? null,
           driverLicenseExpiresAt: client.driver_license_expires_at ?? null,
+          medicalCertNumber: client.medical_cert_number ?? null,
           medicalCertExpiresAt: client.medical_cert_expires_at ?? null,
+          identityStatus: client.identity_status ?? 'not_submitted',
+          identityRejectionReason: client.identity_rejection_reason ?? null,
+          drivingStatus: client.driving_status ?? 'not_submitted',
+          drivingRejectionReason: client.driving_rejection_reason ?? null,
           kycStatus: client.kyc_status ?? 'not_submitted',
           kycRejectionReason: client.kyc_rejection_reason ?? null,
           isSuspended: Boolean(client.is_suspended),

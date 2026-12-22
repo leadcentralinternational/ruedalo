@@ -8,7 +8,10 @@ export type KycDocType =
   | 'id_back'
   | 'license_front'
   | 'license_back'
-  | 'selfie_with_id';
+  | 'selfie_with_id'
+  | 'medical_cert';
+
+const LEVEL1_DOC_TYPES: KycDocType[] = ['id_front', 'id_back', 'selfie_with_id'];
 
 /**
  * Sube un documento sensible KYC directamente desde el navegador hacia el bucket
@@ -19,6 +22,7 @@ export async function uploadPrivateKycDocument(params: {
   docType: KycDocType;
   file: File;
   expiresAt?: string;
+  metadataJson?: Record<string, unknown>;
 }): Promise<{ storagePath: string }> {
   const supabase = createBrowserSupabaseClient();
   const safeName = params.file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
@@ -41,6 +45,7 @@ export async function uploadPrivateKycDocument(params: {
     doc_type: params.docType,
     storage_path: storagePath,
     expires_at: params.expiresAt || null,
+    metadata_json: (params.metadataJson ?? null) as import('@ruedalo/db').Json | null,
     status: 'pending_review',
   });
 
@@ -48,9 +53,35 @@ export async function uploadPrivateKycDocument(params: {
     throw new Error(`Error registrando documento KYC: ${insertError.message}`);
   }
 
+  // Actualizar únicamente el nivel correspondiente (sin degradar el otro nivel si ya está aprobado)
+  const { data: currClient } = await supabase
+    .from('clients')
+    .select('identity_status, driving_status, kyc_status')
+    .eq('id', params.userId)
+    .maybeSingle();
+
+  const isLevel1 = LEVEL1_DOC_TYPES.includes(params.docType);
+  const updatePayload: Record<string, unknown> = {
+    updated_at: new Date().toISOString(),
+  };
+
+  if (isLevel1) {
+    if (!currClient || currClient.identity_status === 'not_submitted' || currClient.identity_status === 'rejected') {
+      updatePayload.identity_status = 'pending_review';
+    }
+  } else {
+    if (!currClient || currClient.driving_status === 'not_submitted' || currClient.driving_status === 'rejected') {
+      updatePayload.driving_status = 'pending_review';
+    }
+  }
+
+  if (!currClient || currClient.kyc_status === 'not_submitted' || currClient.kyc_status === 'rejected') {
+    updatePayload.kyc_status = 'pending_review';
+  }
+
   await supabase
     .from('clients')
-    .update({ kyc_status: 'pending_review', updated_at: new Date().toISOString() })
+    .update(updatePayload)
     .eq('id', params.userId);
 
   return { storagePath };
