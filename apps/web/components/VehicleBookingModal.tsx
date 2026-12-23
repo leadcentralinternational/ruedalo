@@ -30,7 +30,9 @@ import {
   resolveBinanceQrDisplay,
   type BinancePaymentConfig,
 } from '@/lib/binance-pay';
+import { isStripeMethodName } from '@/lib/stripe-checkout';
 import BinanceQrCard from '@/components/BinanceQrCard';
+import StripeEmbeddedCheckoutPanel from '@/components/StripeEmbeddedCheckoutPanel';
 import ImageLightbox, { type LightboxImageItem } from '@/components/ImageLightbox';
 import {
   PROTECTION_PLANS,
@@ -46,6 +48,7 @@ import {
 
 const PAYMENT_METHODS: PaymentMethod[] = [
   'Tarjeta',
+  'Stripe',
   'Zelle',
   'Binance Pay',
   'Pago Móvil',
@@ -895,6 +898,52 @@ export default function VehicleBookingModal({
                   ))}
                 </div>
 
+                {isStripeMethodName(selectedMethodName) ? (
+                  <div className="space-y-3">
+                    <label className="flex items-start gap-2 text-xs text-[#0F1E36] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={acceptedTerms}
+                        onChange={(e) => {
+                          setAcceptedTerms(e.target.checked);
+                          if (e.target.checked) {
+                            setErrors((prev) => {
+                              if (!prev.terms) return prev;
+                              const next = { ...prev };
+                              delete next.terms;
+                              return next;
+                            });
+                          }
+                        }}
+                        className="mt-0.5 h-4 w-4 rounded border-[#CBD5E1]"
+                      />
+                      <span>
+                        Acepto los <strong>Términos y Condiciones</strong> de alquiler para
+                        proceder al pago seguro con Stripe.
+                      </span>
+                    </label>
+                    {errors.terms && (
+                      <p role="alert" className="text-xs text-red-700">
+                        {errors.terms}
+                      </p>
+                    )}
+                    <StripeEmbeddedCheckoutPanel
+                      vehicleId={vehicle.id}
+                      startDate={startDate}
+                      endDate={endDate}
+                      protectionPlan={protectionPlan}
+                      totalDueUsd={pricing.totalDueNow}
+                      termsAccepted={acceptedTerms}
+                      onRequireTerms={() =>
+                        setErrors((prev) => ({
+                          ...prev,
+                          terms: 'Debes aceptar los Términos y Condiciones antes de pagar con Stripe.',
+                        }))
+                      }
+                    />
+                  </div>
+                ) : (
+                  <>
                 <div className="rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] p-3.5 flex flex-wrap items-center justify-between gap-3">
                   <div className="min-w-0 text-xs">
                     <p className="font-semibold text-[#0F1E36] flex items-center gap-1.5">
@@ -933,9 +982,12 @@ export default function VehicleBookingModal({
                   El equipo administrativo cuenta con una ventana máxima de{' '}
                   <strong>6 horas hábiles</strong> para su validación.
                 </div>
+                  </>
+                )}
               </div>
 
-              {/* Payment discharge fields */}
+              {/* Payment discharge fields (solo para métodos manuales; Stripe concilia automáticamente) */}
+              {!isStripeMethodName(selectedMethodName) && (
               <div
                 ref={dischargeSectionRef}
                 id="payment-discharge-section"
@@ -1112,6 +1164,7 @@ export default function VehicleBookingModal({
                   </p>
                 )}
               </div>
+              )}
 
               {/* Driver verification details */}
               <div className="space-y-3 pt-2 border-t border-[#E2E8F0]">
@@ -1254,6 +1307,7 @@ export default function VehicleBookingModal({
                 </p>
               )}
 
+              {!isStripeMethodName(selectedMethodName) && (
               <button
                 type="submit"
                 disabled={isSubmitting}
@@ -1261,6 +1315,7 @@ export default function VehicleBookingModal({
               >
                 {isSubmitting ? 'Subiendo comprobante y enviando...' : 'Reportar pago y solicitar reserva'}
               </button>
+              )}
             </form>
           </div>
         )}

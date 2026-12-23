@@ -90,7 +90,7 @@ export function resolveVehiclePhotoUrl(
 
 export type ProtectionPlanId = 'basica' | 'estandar' | 'total';
 
-export type PaymentMethod = 'Tarjeta' | 'Zelle' | 'Binance Pay' | 'Pago Móvil';
+export type PaymentMethod = 'Tarjeta' | 'Zelle' | 'Binance Pay' | 'Pago Móvil' | 'Stripe';
 
 export type SortOption = 'recomendados' | 'precio_asc' | 'precio_desc' | 'rating';
 

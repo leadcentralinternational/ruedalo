@@ -18,6 +18,7 @@ interface AdminSettingsSectionProps {
 
 const ALL_PAYMENT_METHODS: PaymentMethod[] = [
   'Tarjeta',
+  'Stripe',
   'Zelle',
   'Binance Pay',
   'Pago Móvil',
@@ -274,6 +275,11 @@ export default function AdminSettingsSection({
                     {method === 'Binance Pay' && (
                       <span className="ml-1.5 text-[11px] text-[#64748B]">
                         (QR configurable en Finanzas → Métodos de pago)
+                      </span>
+                    )}
+                    {method === 'Stripe' && (
+                      <span className="ml-1.5 text-[11px] text-[#64748B]">
+                        (Embedded Checkout · pago automático con tarjeta)
                       </span>
                     )}
                   </span>

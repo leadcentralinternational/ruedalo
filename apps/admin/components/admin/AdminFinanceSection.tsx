@@ -42,10 +42,16 @@ interface AdminFinanceSectionProps {
   ) => void;
 }
 
-const DEFAULT_ENABLED_PAYMENTS = ['Tarjeta', 'Zelle', 'Binance Pay', 'Pago Móvil'];
+const DEFAULT_ENABLED_PAYMENTS = ['Tarjeta', 'Stripe', 'Zelle', 'Binance Pay', 'Pago Móvil'];
 
 function getDefaultFieldsForMethod(methodName: string): { label: string; value: string }[] {
   const key = methodName.trim().toLowerCase();
+  if (key.includes('stripe')) {
+    return [
+      { label: 'Pasarela', value: 'Stripe Embedded Checkout (automático)' },
+      { label: 'Moneda', value: 'USD' },
+    ];
+  }
   if (key.includes('zelle')) {
     return [
       { label: 'Correo / Teléfono Zelle', value: '' },
@@ -176,9 +182,11 @@ export default function AdminFinanceSection({
   const [binanceCurrency, setBinanceCurrency] = useState<string>('USDT');
   const [qrUploading, setQrUploading] = useState(false);
   const [binanceMerchantConfigured, setBinanceMerchantConfigured] = useState(false);
+  const [stripeConfigured, setStripeConfigured] = useState(false);
   const [methodNotice, setMethodNotice] = useState<string | null>(null);
 
   const isSelectedBinance = newMethodName.trim().toLowerCase().includes('binance');
+  const isSelectedStripe = newMethodName.trim().toLowerCase().includes('stripe');
 
   const selectMethodForForm = (methodName: string, existingList: DbPaymentMethod[] = paymentMethods) => {
     setNewMethodName(methodName);
@@ -220,12 +228,16 @@ export default function AdminFinanceSection({
             ok?: boolean;
             items?: DbPaymentMethod[];
             binanceMerchantConfigured?: boolean;
+            stripeConfigured?: boolean;
           } | null
         ) => {
           if (d?.ok && d.items) {
             setPaymentMethods(d.items);
             if (typeof d.binanceMerchantConfigured === 'boolean') {
               setBinanceMerchantConfigured(d.binanceMerchantConfigured);
+            }
+            if (typeof d.stripeConfigured === 'boolean') {
+              setStripeConfigured(d.stripeConfigured);
             }
           }
         }
@@ -857,6 +869,32 @@ export default function AdminFinanceSection({
                       </div>
                     </div>
                   </div>
+                </div>
+              )}
+
+              {isSelectedStripe && (
+                <div className="rounded-xl border border-indigo-200 bg-indigo-50/60 p-4 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h4 className="text-xs font-bold text-[#0F1E36]">
+                      Stripe Embedded Checkout
+                    </h4>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
+                        stripeConfigured
+                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                          : 'bg-amber-100/80 text-amber-900 border-amber-300'
+                      }`}
+                    >
+                      {stripeConfigured
+                        ? 'Claves Stripe activas'
+                        : 'Pendiente configurar claves en env/Vercel'}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-[#475569] leading-relaxed">
+                    Cuando el cliente seleccione <strong>Stripe</strong> en el checkout web, se
+                    cargará automáticamente el formulario embebido de Stripe y la conciliación se
+                    completará vía webhook <code>/api/webhooks/stripe</code>.
+                  </p>
                 </div>
               )}
 

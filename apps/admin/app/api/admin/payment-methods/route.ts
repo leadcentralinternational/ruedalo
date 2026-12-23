@@ -19,10 +19,15 @@ export async function GET() {
     const binanceMerchantConfigured = Boolean(
       process.env.BINANCE_PAY_API_KEY?.trim() && process.env.BINANCE_PAY_SECRET_KEY?.trim()
     );
+    const stripeConfigured = Boolean(
+      process.env.STRIPE_SECRET_KEY?.trim() &&
+        process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY?.trim()
+    );
     return NextResponse.json({
       ok: true,
       items: data ?? [],
       binanceMerchantConfigured,
+      stripeConfigured,
     });
   } catch (err) {
     return NextResponse.json(
