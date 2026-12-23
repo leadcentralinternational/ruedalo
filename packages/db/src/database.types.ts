@@ -426,6 +426,7 @@ export interface Database {
           name: string;
           is_active: boolean;
           fields_json: Json;
+          config_json: Json;
           created_by: string | null;
           created_at: string;
           updated_at: string;
@@ -435,6 +436,7 @@ export interface Database {
           name: string;
           is_active?: boolean;
           fields_json?: Json;
+          config_json?: Json;
           created_by?: string | null;
           created_at?: string;
           updated_at?: string;

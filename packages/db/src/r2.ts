@@ -88,6 +88,31 @@ export async function getR2Object(objectKey: string) {
 }
 
 /**
+ * Sube un objeto directamente desde el servidor hacia Cloudflare R2
+ * (ej. imagen de código QR configurada por un administrador).
+ */
+export async function putR2Object(params: {
+  objectKey: string;
+  body: Buffer | Uint8Array;
+  contentType: string;
+  cacheControl?: string;
+}) {
+  const client = getR2Client();
+  const command = new PutObjectCommand({
+    Bucket: getBucketName(),
+    Key: params.objectKey,
+    Body: params.body,
+    ContentType: params.contentType,
+    CacheControl: params.cacheControl ?? 'public, max-age=31536000, immutable',
+  });
+  await client.send(command);
+  return {
+    objectKey: params.objectKey,
+    publicUrl: resolveR2PublicUrl(params.objectKey),
+  };
+}
+
+/**
  * Elimina un objeto de Cloudflare R2 (ej. al borrar una foto de vehículo).
  */
 export async function deleteR2Object(objectKey: string) {
