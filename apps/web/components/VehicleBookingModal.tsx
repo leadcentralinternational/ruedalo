@@ -102,6 +102,21 @@ export default function VehicleBookingModal({
   const [lightboxInitialIdx, setLightboxInitialIdx] = useState(0);
   const [showPaymentDetailsModal, setShowPaymentDetailsModal] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [binanceOrder, setBinanceOrder] = useState<{
+    bookingId: string;
+    bookingCode: string;
+    totalDueUsd: number;
+    currency: string;
+    daysCount: number;
+    tripTotalUsd: number;
+    refundableDepositUsd: number;
+    autoVerifyAvailable: boolean;
+  } | null>(null);
+  const [binanceOrderIdInput, setBinanceOrderIdInput] = useState('');
+  const [binanceInitLoading, setBinanceInitLoading] = useState(false);
+  const [binanceVerifying, setBinanceVerifying] = useState(false);
+  const [binanceStatusMsg, setBinanceStatusMsg] = useState<string | null>(null);
+  const [binanceErrorMsg, setBinanceErrorMsg] = useState<string | null>(null);
   const dischargeSectionRef = useRef<HTMLDivElement | null>(null);
 
   const gallery = useMemo(() => {
@@ -285,6 +300,141 @@ export default function VehicleBookingModal({
     protectionPlan,
     depositAmount: vehicle.depositAmount,
   });
+
+  const handleInitBinanceAutoOrder = async () => {
+    setBinanceErrorMsg(null);
+    setBinanceStatusMsg(null);
+    setBinanceInitLoading(true);
+    try {
+      const res = await fetch('/api/payments/binance/init-payment', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          vehicleId: vehicle.id,
+          startDate,
+          endDate,
+          protectionPlan,
+        }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        bookingId?: string;
+        bookingCode?: string;
+        totalDueUsd?: number;
+        currency?: string;
+        daysCount?: number;
+        tripTotalUsd?: number;
+        refundableDepositUsd?: number;
+        autoVerifyAvailable?: boolean;
+      };
+      if (!res.ok || !data.ok || !data.bookingId || !data.bookingCode) {
+        setBinanceErrorMsg(data.error ?? 'No se pudo iniciar la orden de pago con Binance.');
+        return;
+      }
+      setAcceptedTerms(true);
+      setBinanceOrder({
+        bookingId: data.bookingId,
+        bookingCode: data.bookingCode,
+        totalDueUsd: Number(data.totalDueUsd ?? pricing.totalDueNow),
+        currency: data.currency ?? 'USDT',
+        daysCount: Number(data.daysCount ?? Math.max(1, rawDays)),
+        tripTotalUsd: Number(data.tripTotalUsd ?? pricing.tripTotal),
+        refundableDepositUsd: Number(data.refundableDepositUsd ?? pricing.refundableDeposit),
+        autoVerifyAvailable: Boolean(data.autoVerifyAvailable),
+      });
+      setBinanceStatusMsg(
+        data.autoVerifyAvailable
+          ? 'Orden creada. Escanea el QR, envía el monto exacto en USDT y verificaremos el pago automáticamente.'
+          : 'Orden creada. Realiza el pago y carga el comprobante manual si aún no está activa la verificación automática.'
+      );
+    } catch {
+      setBinanceErrorMsg('Error de red al iniciar la orden de Binance Pay.');
+    } finally {
+      setBinanceInitLoading(false);
+    }
+  };
+
+  const handleVerifyBinancePayment = async (silent = false) => {
+    if (!binanceOrder || binanceVerifying) return;
+    if (!silent) {
+      setBinanceErrorMsg(null);
+    }
+    setBinanceVerifying(true);
+    try {
+      const res = await fetch('/api/payments/binance/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          bookingId: binanceOrder.bookingId,
+          orderId: binanceOrderIdInput.trim() || undefined,
+        }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        confirmed?: boolean;
+        bookingCode?: string;
+        message?: string;
+        error?: string;
+      };
+      if (!res.ok || !data.ok) {
+        if (!silent) {
+          setBinanceErrorMsg(data.error ?? 'No se pudo consultar Binance en este momento.');
+        }
+        return;
+      }
+      if (data.confirmed) {
+        const record: BookingRecord = {
+          id: binanceOrder.bookingId,
+          code: data.bookingCode ?? binanceOrder.bookingCode,
+          vehicleId: vehicle.id,
+          vehicleTitle: vehicle.title,
+          vehicleImage: vehicle.imageUrl,
+          city: vehicle.city,
+          hostName: vehicle.hostName,
+          pickupZone: vehicle.pickupZone,
+          startDate,
+          endDate,
+          days: binanceOrder.daysCount,
+          protectionPlan,
+          paymentMethod: 'Binance Pay',
+          driverName: driverName.trim() || user?.fullName || 'Conductor',
+          driverEmail: driverEmail.trim() || user?.email || '',
+          driverPhone: driverPhone.trim() || user?.phone || '',
+          driverLicense: driverLicense.trim(),
+          tripTotal: binanceOrder.tripTotalUsd,
+          refundableDeposit: binanceOrder.refundableDepositUsd,
+          totalDueNow: binanceOrder.totalDueUsd,
+          status: 'Confirmada',
+          createdAt: new Date().toISOString(),
+        };
+        setShowPaymentDetailsModal(false);
+        setBinanceOrder(null);
+        onConfirmBooking(record);
+        setConfirmedBooking(record);
+        return;
+      }
+      if (!silent && data.message) {
+        setBinanceStatusMsg(data.message);
+      }
+    } catch {
+      if (!silent) {
+        setBinanceErrorMsg('Error de red al verificar el pago en Binance.');
+      }
+    } finally {
+      setBinanceVerifying(false);
+    }
+  };
+
+  // Auto-polling cada 7s mientras el modal de pago Binance tiene orden pendiente activa
+  useEffect(() => {
+    if (!showPaymentDetailsModal || !binanceOrder || !binanceOrder.autoVerifyAvailable) return;
+    const interval = window.setInterval(() => {
+      void handleVerifyBinancePayment(true);
+    }, 7000);
+    return () => window.clearInterval(interval);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showPaymentDetailsModal, binanceOrder?.bookingId, binanceOrderIdInput]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1394,19 +1544,123 @@ export default function VehicleBookingModal({
                 </button>
               </div>
 
-              {/* Binance QR Card (dynamic when Merchant API is active, static QR fallback today) */}
+              {/* Binance QR Card + Auto-verification against Binance Pay API */}
               {isBinanceMethodName(selectedMethodName) && (
-                <BinanceQrCard
-                  display={resolveBinanceQrDisplay({
-                    amountUsd: pricing.totalDueNow,
-                    fields: selectedDbMethod?.fields_json ?? [],
-                    config: selectedDbMethod?.config_json,
-                  })}
-                  onZoomImage={(src, caption) => {
-                    setLightboxInitialIdx(0);
-                    setLightboxItems([{ src, alt: caption, caption }]);
-                  }}
-                />
+                <div className="space-y-3">
+                  <BinanceQrCard
+                    display={resolveBinanceQrDisplay({
+                      amountUsd: binanceOrder?.totalDueUsd ?? pricing.totalDueNow,
+                      fields: selectedDbMethod?.fields_json ?? [],
+                      config: selectedDbMethod?.config_json,
+                    })}
+                    onZoomImage={(src, caption) => {
+                      setLightboxInitialIdx(0);
+                      setLightboxItems([{ src, alt: caption, caption }]);
+                    }}
+                  />
+
+                  <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3.5 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs font-bold text-[#0F1E36]">
+                        Confirmación automática con Binance
+                      </p>
+                      {binanceOrder && (
+                        <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-mono font-semibold">
+                          {binanceOrder.bookingCode}
+                        </span>
+                      )}
+                    </div>
+
+                    {!binanceOrder ? (
+                      <div className="space-y-2">
+                        <p className="text-[11px] text-[#475569] leading-relaxed">
+                          Genera tu código de reserva para que al pagar exactamente{' '}
+                          <strong>
+                            ${pricing.totalDueNow}{' '}
+                            {selectedDbMethod?.config_json?.currency || 'USDT'}
+                          </strong>{' '}
+                          el sistema confirme tu pago automáticamente en segundos.
+                        </p>
+                        <button
+                          type="button"
+                          disabled={binanceInitLoading}
+                          onClick={() => void handleInitBinanceAutoOrder()}
+                          className="w-full min-h-[40px] px-3 py-2 rounded-lg bg-[#0F1E36] hover:bg-[#2B4C7E] disabled:opacity-60 text-white text-xs font-semibold transition-colors"
+                        >
+                          {binanceInitLoading
+                            ? 'Generando orden de pago...'
+                            : 'Activar confirmación automática de pago'}
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="space-y-2.5">
+                        <div className="rounded-lg bg-white border border-emerald-200 px-3 py-2 flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="text-[10px] font-semibold text-[#64748B] uppercase">
+                              Nota / Concepto en Binance Pay
+                            </p>
+                            <p className="font-mono text-sm font-bold text-[#0F1E36]">
+                              {binanceOrder.bookingCode}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void copyToClipboard('binance-code', binanceOrder.bookingCode)
+                            }
+                            className={`min-h-[32px] px-2.5 py-1 rounded-md text-xs font-semibold inline-flex items-center gap-1 ${
+                              copiedKey === 'binance-code'
+                                ? 'bg-emerald-600 text-white'
+                                : 'bg-[#F8FAFC] border border-[#CBD5E1] text-[#0F1E36]'
+                            }`}
+                          >
+                            {copiedKey === 'binance-code' ? (
+                              <>
+                                <Check className="w-3 h-3" aria-hidden="true" />
+                                <span>Copiado</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3 h-3" aria-hidden="true" />
+                                <span>Copiar código</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+
+                        <input
+                          type="text"
+                          value={binanceOrderIdInput}
+                          onChange={(e) => setBinanceOrderIdInput(e.target.value)}
+                          placeholder="ID de orden Binance (opcional para acelerar búsqueda)"
+                          className="w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-xs text-[#0F1E36]"
+                        />
+
+                        <button
+                          type="button"
+                          disabled={binanceVerifying}
+                          onClick={() => void handleVerifyBinancePayment(false)}
+                          className="w-full min-h-[40px] px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-semibold transition-colors"
+                        >
+                          {binanceVerifying
+                            ? 'Consultando Binance...'
+                            : 'Ya pagué · Verificar confirmación ahora'}
+                        </button>
+                      </div>
+                    )}
+
+                    {binanceStatusMsg && (
+                      <p className="text-[11px] text-emerald-900 leading-relaxed">
+                        {binanceStatusMsg}
+                      </p>
+                    )}
+                    {binanceErrorMsg && (
+                      <p role="alert" className="text-[11px] text-red-700 font-medium">
+                        {binanceErrorMsg}
+                      </p>
+                    )}
+                  </div>
+                </div>
               )}
 
               {/* Dynamic fields from Admin Finanzas -> Métodos de pago */}
