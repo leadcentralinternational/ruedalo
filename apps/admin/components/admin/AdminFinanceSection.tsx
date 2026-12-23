@@ -18,6 +18,8 @@ import {
   Send,
   X,
   Clock,
+  QrCode,
+  Upload,
 } from 'lucide-react';
 import {
   computePaymentMethodMetrics,
@@ -40,10 +42,16 @@ interface AdminFinanceSectionProps {
   ) => void;
 }
 
-const DEFAULT_ENABLED_PAYMENTS = ['Tarjeta', 'Zelle', 'Binance Pay', 'Pago Móvil'];
+const DEFAULT_ENABLED_PAYMENTS = ['Tarjeta', 'Stripe', 'Zelle', 'Binance Pay', 'Pago Móvil'];
 
 function getDefaultFieldsForMethod(methodName: string): { label: string; value: string }[] {
   const key = methodName.trim().toLowerCase();
+  if (key.includes('stripe')) {
+    return [
+      { label: 'Pasarela', value: 'Stripe Embedded Checkout (automático)' },
+      { label: 'Moneda', value: 'USD' },
+    ];
+  }
   if (key.includes('zelle')) {
     return [
       { label: 'Correo / Teléfono Zelle', value: '' },
@@ -75,6 +83,8 @@ interface DbPaymentRow {
   booking_code: string;
   payer_name: string;
   method: string;
+  mode?: string | null;
+  provider_tx_id?: string | null;
   amount_usd: number;
   reference_code: string | null;
   paid_at_date: string | null;
@@ -83,11 +93,19 @@ interface DbPaymentRow {
   created_at: string;
 }
 
+interface PaymentMethodConfigJson {
+  qr_image_url?: string | null;
+  qr_payload?: string | null;
+  currency?: string | null;
+  prefer_dynamic_api?: boolean;
+}
+
 interface DbPaymentMethod {
   id: string;
   name: string;
   is_active: boolean;
   fields_json: { label: string; value: string }[];
+  config_json?: PaymentMethodConfigJson | null;
 }
 
 interface HostPayoutMethodJson {
@@ -159,7 +177,16 @@ export default function AdminFinanceSection({
   const [newMethodFields, setNewMethodFields] = useState<{ label: string; value: string }[]>(() =>
     getDefaultFieldsForMethod(allowedMethods[0] ?? '')
   );
+  const [binanceQrImageUrl, setBinanceQrImageUrl] = useState<string>('');
+  const [binanceQrPayload, setBinanceQrPayload] = useState<string>('');
+  const [binanceCurrency, setBinanceCurrency] = useState<string>('USDT');
+  const [qrUploading, setQrUploading] = useState(false);
+  const [binanceMerchantConfigured, setBinanceMerchantConfigured] = useState(false);
+  const [stripeConfigured, setStripeConfigured] = useState(false);
   const [methodNotice, setMethodNotice] = useState<string | null>(null);
+
+  const isSelectedBinance = newMethodName.trim().toLowerCase().includes('binance');
+  const isSelectedStripe = newMethodName.trim().toLowerCase().includes('stripe');
 
   const selectMethodForForm = (methodName: string, existingList: DbPaymentMethod[] = paymentMethods) => {
     setNewMethodName(methodName);
@@ -172,6 +199,10 @@ export default function AdminFinanceSection({
     } else {
       setNewMethodFields(getDefaultFieldsForMethod(methodName));
     }
+    const cfg = existing?.config_json ?? {};
+    setBinanceQrImageUrl(typeof cfg.qr_image_url === 'string' ? cfg.qr_image_url : '');
+    setBinanceQrPayload(typeof cfg.qr_payload === 'string' ? cfg.qr_payload : '');
+    setBinanceCurrency(typeof cfg.currency === 'string' && cfg.currency ? cfg.currency : 'USDT');
   };
 
   useEffect(() => {
@@ -191,9 +222,26 @@ export default function AdminFinanceSection({
 
     fetch('/api/admin/payment-methods')
       .then((r) => (r.ok ? r.json() : null))
-      .then((d: { ok?: boolean; items?: DbPaymentMethod[] } | null) => {
-        if (d?.ok && d.items) setPaymentMethods(d.items);
-      })
+      .then(
+        (
+          d: {
+            ok?: boolean;
+            items?: DbPaymentMethod[];
+            binanceMerchantConfigured?: boolean;
+            stripeConfigured?: boolean;
+          } | null
+        ) => {
+          if (d?.ok && d.items) {
+            setPaymentMethods(d.items);
+            if (typeof d.binanceMerchantConfigured === 'boolean') {
+              setBinanceMerchantConfigured(d.binanceMerchantConfigured);
+            }
+            if (typeof d.stripeConfigured === 'boolean') {
+              setStripeConfigured(d.stripeConfigured);
+            }
+          }
+        }
+      )
       .catch(() => {});
 
     fetch('/api/admin/payouts')
@@ -254,6 +302,34 @@ export default function AdminFinanceSection({
     loadFinanceData();
   };
 
+  const handleUploadBinanceQr = async (file: File) => {
+    setQrUploading(true);
+    setMethodNotice(null);
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+      const res = await fetch('/api/admin/payment-methods/qr-upload', {
+        method: 'POST',
+        body: formData,
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        publicUrl?: string;
+        error?: string;
+      };
+      if (!data.ok || !data.publicUrl) {
+        setMethodNotice(data.error ?? 'No se pudo subir la imagen del QR.');
+        return;
+      }
+      setBinanceQrImageUrl(data.publicUrl);
+      setMethodNotice('Imagen QR cargada. Haz clic en guardar/actualizar para publicarla en la pasarela.');
+    } catch {
+      setMethodNotice('Error de red al subir la imagen del QR.');
+    } finally {
+      setQrUploading(false);
+    }
+  };
+
   const handleCreateMethod = async (e: React.FormEvent) => {
     e.preventDefault();
     setMethodNotice(null);
@@ -261,12 +337,22 @@ export default function AdminFinanceSection({
       setMethodNotice('Selecciona un método habilitado de la lista.');
       return;
     }
+    const configPayload = isSelectedBinance
+      ? {
+          qr_image_url: binanceQrImageUrl.trim() || null,
+          qr_payload: binanceQrPayload.trim() || null,
+          currency: binanceCurrency.trim().toUpperCase() || 'USDT',
+          prefer_dynamic_api: true,
+        }
+      : undefined;
+
     const res = await fetch('/api/admin/payment-methods', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         name: newMethodName,
         fields: newMethodFields,
+        config: configPayload,
       }),
     });
     const data = (await res.json()) as { ok?: boolean; error?: string; updated?: boolean };
@@ -501,8 +587,18 @@ export default function AdminFinanceSection({
                         </td>
                         <td className="py-3 px-3 text-xs text-[#0F1E36]">{p.payer_name}</td>
                         <td className="py-3 px-3 text-xs text-[#64748B]">
-                          <div className="font-semibold text-[#0F1E36]">{p.method}</div>
-                          <div>Ref: {p.reference_code ?? '—'} · {p.paid_at_date ?? '—'}</div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-semibold text-[#0F1E36]">{p.method}</span>
+                            {p.mode === 'automated_gateway' && (
+                              <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-semibold">
+                                Automático
+                              </span>
+                            )}
+                          </div>
+                          <div>
+                            Ref: {p.reference_code ?? p.provider_tx_id ?? '—'} ·{' '}
+                            {p.paid_at_date ?? '—'}
+                          </div>
                         </td>
                         <td className="py-3 px-3 font-mono text-xs font-bold text-[#0F1E36]">
                           ${p.amount_usd}
@@ -663,6 +759,145 @@ export default function AdminFinanceSection({
                 ))}
               </div>
 
+              {isSelectedBinance && (
+                <div className="rounded-xl border border-[#F59E0B]/40 bg-[#FFFBEB]/60 p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <QrCode className="w-4 h-4 text-[#B45309]" aria-hidden="true" />
+                      <h4 className="text-xs font-bold text-[#0F1E36]">
+                        Código QR de Binance Pay
+                      </h4>
+                    </div>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
+                        binanceMerchantConfigured
+                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                          : 'bg-amber-100/80 text-amber-900 border-amber-300'
+                      }`}
+                    >
+                      {binanceMerchantConfigured
+                        ? 'API Merchant conectada (QR dinámico)'
+                        : 'Fallback QR estático activo'}
+                    </span>
+                  </div>
+
+                  <p className="text-[11px] text-[#64748B] leading-relaxed">
+                    Sube la imagen del código QR de tu cuenta Binance (o pega su enlace/string QR).
+                    En el checkout se mostrará escaneable junto al monto exacto y el Pay ID para
+                    copiar.
+                  </p>
+
+                  <div className="flex flex-col sm:flex-row items-start gap-3">
+                    {binanceQrImageUrl ? (
+                      <div className="relative w-24 h-24 rounded-lg border border-[#CBD5E1] bg-white p-1 shrink-0">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={binanceQrImageUrl}
+                          alt="Vista previa QR Binance"
+                          className="w-full h-full object-contain rounded"
+                        />
+                      </div>
+                    ) : (
+                      <div className="w-24 h-24 rounded-lg border border-dashed border-[#CBD5E1] bg-white flex flex-col items-center justify-center text-[#94A3B8] shrink-0">
+                        <QrCode className="w-7 h-7" aria-hidden="true" />
+                        <span className="text-[10px] mt-1">Sin imagen</span>
+                      </div>
+                    )}
+
+                    <div className="flex-1 space-y-2 w-full">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-[#0F1E36] text-[#0F1E36] hover:bg-[#0F1E36] hover:text-white text-xs font-semibold cursor-pointer transition-colors">
+                          <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>{qrUploading ? 'Subiendo QR...' : 'Subir imagen QR'}</span>
+                          <input
+                            type="file"
+                            accept="image/png,image/jpeg,image/webp"
+                            disabled={qrUploading}
+                            onChange={(e) => {
+                              const file = e.target.files?.[0];
+                              if (file) void handleUploadBinanceQr(file);
+                              e.target.value = '';
+                            }}
+                            className="sr-only"
+                          />
+                        </label>
+                        {binanceQrImageUrl && (
+                          <button
+                            type="button"
+                            onClick={() => setBinanceQrImageUrl('')}
+                            className="px-2.5 py-1.5 rounded-lg border border-red-200 bg-white hover:bg-red-50 text-red-700 text-xs font-semibold"
+                          >
+                            Quitar imagen
+                          </button>
+                        )}
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="binance-qr-payload"
+                          className="block text-[11px] font-medium text-[#475569]"
+                        >
+                          O string / enlace QR de Binance Pay (opcional)
+                        </label>
+                        <input
+                          id="binance-qr-payload"
+                          type="text"
+                          value={binanceQrPayload}
+                          onChange={(e) => setBinanceQrPayload(e.target.value)}
+                          placeholder="Ej. https://app.binance.com/qr/dplk..."
+                          className="mt-1 w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-xs text-[#0F1E36]"
+                        />
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <label
+                          htmlFor="binance-currency"
+                          className="text-[11px] font-medium text-[#475569]"
+                        >
+                          Moneda:
+                        </label>
+                        <select
+                          id="binance-currency"
+                          value={binanceCurrency}
+                          onChange={(e) => setBinanceCurrency(e.target.value)}
+                          className="rounded-md border border-[#CBD5E1] bg-white px-2 py-1 text-xs font-semibold text-[#0F1E36]"
+                        >
+                          <option value="USDT">USDT</option>
+                          <option value="USDC">USDC</option>
+                          <option value="USD">USD</option>
+                        </select>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {isSelectedStripe && (
+                <div className="rounded-xl border border-indigo-200 bg-indigo-50/60 p-4 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h4 className="text-xs font-bold text-[#0F1E36]">
+                      Stripe Embedded Checkout
+                    </h4>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
+                        stripeConfigured
+                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                          : 'bg-amber-100/80 text-amber-900 border-amber-300'
+                      }`}
+                    >
+                      {stripeConfigured
+                        ? 'Claves Stripe activas'
+                        : 'Pendiente configurar claves en env/Vercel'}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-[#475569] leading-relaxed">
+                    Cuando el cliente seleccione <strong>Stripe</strong> en el checkout web, se
+                    cargará automáticamente el formulario embebido de Stripe y la conciliación se
+                    completará vía webhook <code>/api/webhooks/stripe</code>.
+                  </p>
+                </div>
+              )}
+
               {methodNotice && (
                 <p className="text-xs text-[#0086A8] font-medium">{methodNotice}</p>
               )}
@@ -728,6 +963,32 @@ export default function AdminFinanceSection({
                               {f.value}
                             </p>
                           ))}
+                          {(m.config_json?.qr_image_url || m.config_json?.qr_payload) && (
+                            <div className="mt-2 pt-2 border-t border-[#E2E8F0] flex items-center gap-2.5">
+                              {m.config_json?.qr_image_url ? (
+                                /* eslint-disable-next-line @next/next/no-img-element */
+                                <img
+                                  src={m.config_json.qr_image_url}
+                                  alt={`QR ${m.name}`}
+                                  className="w-11 h-11 rounded border border-[#CBD5E1] bg-white object-contain p-0.5 shrink-0"
+                                />
+                              ) : (
+                                <div className="w-9 h-9 rounded border border-[#CBD5E1] bg-[#F8FAFC] flex items-center justify-center shrink-0">
+                                  <QrCode className="w-4 h-4 text-[#0F1E36]" aria-hidden="true" />
+                                </div>
+                              )}
+                              <div className="text-[11px] text-[#475569]">
+                                <p className="font-semibold text-[#0F1E36]">
+                                  QR configurado ({m.config_json?.currency ?? 'USDT'})
+                                </p>
+                                <p className="text-[#64748B]">
+                                  {m.config_json?.qr_image_url
+                                    ? 'Imagen QR estática lista en checkout'
+                                    : 'Payload QR generado dinámicamente en checkout'}
+                                </p>
+                              </div>
+                            </div>
+                          )}
                         </div>
                         <div className="flex flex-col items-end gap-1.5 shrink-0">
                           {isEnabledInConfig && (

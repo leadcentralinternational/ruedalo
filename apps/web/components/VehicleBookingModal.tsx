@@ -20,10 +20,19 @@ import {
   Upload,
   CreditCard,
   Trash2,
+  QrCode,
 } from 'lucide-react';
 import { createBrowserSupabaseClient } from '@ruedalo/db';
 import { uploadPaymentReceipt } from '@/lib/storage-client';
 import { useAuthStore } from '@/lib/use-auth-store';
+import {
+  isBinanceMethodName,
+  resolveBinanceQrDisplay,
+  type BinancePaymentConfig,
+} from '@/lib/binance-pay';
+import { isStripeMethodName } from '@/lib/stripe-checkout';
+import BinanceQrCard from '@/components/BinanceQrCard';
+import StripeEmbeddedCheckoutPanel from '@/components/StripeEmbeddedCheckoutPanel';
 import ImageLightbox, { type LightboxImageItem } from '@/components/ImageLightbox';
 import {
   PROTECTION_PLANS,
@@ -39,6 +48,7 @@ import {
 
 const PAYMENT_METHODS: PaymentMethod[] = [
   'Tarjeta',
+  'Stripe',
   'Zelle',
   'Binance Pay',
   'Pago Móvil',
@@ -68,7 +78,12 @@ export default function VehicleBookingModal({
     useState<ProtectionPlanId>('basica');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('Zelle');
   const [dbMethods, setDbMethods] = useState<
-    { id: string; name: string; fields_json: { label: string; value: string }[] }[]
+    {
+      id: string;
+      name: string;
+      fields_json: { label: string; value: string }[];
+      config_json?: BinancePaymentConfig | null;
+    }[]
   >([]);
   const [enabledPaymentNames, setEnabledPaymentNames] = useState<string[]>(PAYMENT_METHODS);
   const [selectedMethodName, setSelectedMethodName] = useState<string>('Zelle');
@@ -217,7 +232,7 @@ export default function VehicleBookingModal({
             .maybeSingle(),
           supabase
             .from('payment_methods')
-            .select('id, name, fields_json')
+            .select('id, name, fields_json, config_json')
             .eq('is_active', true)
             .order('created_at', { ascending: true }),
           supabase
@@ -241,6 +256,7 @@ export default function VehicleBookingModal({
         id: string;
         name: string;
         fields_json: { label: string; value: string }[];
+        config_json?: BinancePaymentConfig | null;
       }[];
       setDbMethods(methods);
 
@@ -882,6 +898,52 @@ export default function VehicleBookingModal({
                   ))}
                 </div>
 
+                {isStripeMethodName(selectedMethodName) ? (
+                  <div className="space-y-3">
+                    <label className="flex items-start gap-2 text-xs text-[#0F1E36] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={acceptedTerms}
+                        onChange={(e) => {
+                          setAcceptedTerms(e.target.checked);
+                          if (e.target.checked) {
+                            setErrors((prev) => {
+                              if (!prev.terms) return prev;
+                              const next = { ...prev };
+                              delete next.terms;
+                              return next;
+                            });
+                          }
+                        }}
+                        className="mt-0.5 h-4 w-4 rounded border-[#CBD5E1]"
+                      />
+                      <span>
+                        Acepto los <strong>Términos y Condiciones</strong> de alquiler para
+                        proceder al pago seguro con Stripe.
+                      </span>
+                    </label>
+                    {errors.terms && (
+                      <p role="alert" className="text-xs text-red-700">
+                        {errors.terms}
+                      </p>
+                    )}
+                    <StripeEmbeddedCheckoutPanel
+                      vehicleId={vehicle.id}
+                      startDate={startDate}
+                      endDate={endDate}
+                      protectionPlan={protectionPlan}
+                      totalDueUsd={pricing.totalDueNow}
+                      termsAccepted={acceptedTerms}
+                      onRequireTerms={() =>
+                        setErrors((prev) => ({
+                          ...prev,
+                          terms: 'Debes aceptar los Términos y Condiciones antes de pagar con Stripe.',
+                        }))
+                      }
+                    />
+                  </div>
+                ) : (
+                  <>
                 <div className="rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] p-3.5 flex flex-wrap items-center justify-between gap-3">
                   <div className="min-w-0 text-xs">
                     <p className="font-semibold text-[#0F1E36] flex items-center gap-1.5">
@@ -901,8 +963,17 @@ export default function VehicleBookingModal({
                     onClick={() => setShowPaymentDetailsModal(true)}
                     className="min-h-[36px] px-3 py-1.5 rounded-lg bg-white border border-[#0F1E36] text-[#0F1E36] hover:bg-[#0F1E36] hover:text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors shrink-0"
                   >
-                    <Copy className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>Ver y copiar datos de pago</span>
+                    {isBinanceMethodName(selectedMethodName) ? (
+                      <>
+                        <QrCode className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Ver QR y datos de pago</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Ver y copiar datos de pago</span>
+                      </>
+                    )}
                   </button>
                 </div>
 
@@ -911,9 +982,12 @@ export default function VehicleBookingModal({
                   El equipo administrativo cuenta con una ventana máxima de{' '}
                   <strong>6 horas hábiles</strong> para su validación.
                 </div>
+                  </>
+                )}
               </div>
 
-              {/* Payment discharge fields */}
+              {/* Payment discharge fields (solo para métodos manuales; Stripe concilia automáticamente) */}
+              {!isStripeMethodName(selectedMethodName) && (
               <div
                 ref={dischargeSectionRef}
                 id="payment-discharge-section"
@@ -1090,6 +1164,7 @@ export default function VehicleBookingModal({
                   </p>
                 )}
               </div>
+              )}
 
               {/* Driver verification details */}
               <div className="space-y-3 pt-2 border-t border-[#E2E8F0]">
@@ -1232,6 +1307,7 @@ export default function VehicleBookingModal({
                 </p>
               )}
 
+              {!isStripeMethodName(selectedMethodName) && (
               <button
                 type="submit"
                 disabled={isSubmitting}
@@ -1239,6 +1315,7 @@ export default function VehicleBookingModal({
               >
                 {isSubmitting ? 'Subiendo comprobante y enviando...' : 'Reportar pago y solicitar reserva'}
               </button>
+              )}
             </form>
           </div>
         )}
@@ -1256,9 +1333,9 @@ export default function VehicleBookingModal({
             role="dialog"
             aria-modal="true"
             aria-labelledby="payment-details-modal-title"
-            className="w-full max-w-md rounded-2xl bg-white border border-[#E2E8F0] shadow-2xl overflow-hidden"
+            className="w-full max-w-md max-h-[90vh] overflow-y-auto rounded-2xl bg-white border border-[#E2E8F0] shadow-2xl"
           >
-            <div className="px-5 py-4 bg-[#0F1E36] text-white flex items-center justify-between gap-3">
+            <div className="sticky top-0 z-10 px-5 py-4 bg-[#0F1E36] text-white flex items-center justify-between gap-3">
               <div>
                 <p className="text-[11px] uppercase tracking-wider text-[#00B4D8] font-semibold">
                   Datos para realizar tu pago
@@ -1288,7 +1365,10 @@ export default function VehicleBookingModal({
                     Monto exacto a transferir
                   </p>
                   <p className="font-display text-2xl font-bold text-[#0F1E36] tabular-nums">
-                    ${pricing.totalDueNow} USD
+                    ${pricing.totalDueNow}{' '}
+                    {isBinanceMethodName(selectedMethodName)
+                      ? selectedDbMethod?.config_json?.currency || 'USDT'
+                      : 'USD'}
                   </p>
                 </div>
                 <button
@@ -1313,6 +1393,21 @@ export default function VehicleBookingModal({
                   )}
                 </button>
               </div>
+
+              {/* Binance QR Card (dynamic when Merchant API is active, static QR fallback today) */}
+              {isBinanceMethodName(selectedMethodName) && (
+                <BinanceQrCard
+                  display={resolveBinanceQrDisplay({
+                    amountUsd: pricing.totalDueNow,
+                    fields: selectedDbMethod?.fields_json ?? [],
+                    config: selectedDbMethod?.config_json,
+                  })}
+                  onZoomImage={(src, caption) => {
+                    setLightboxInitialIdx(0);
+                    setLightboxItems([{ src, alt: caption, caption }]);
+                  }}
+                />
+              )}
 
               {/* Dynamic fields from Admin Finanzas -> Métodos de pago */}
               {selectedDbMethod && selectedDbMethod.fields_json.length > 0 ? (

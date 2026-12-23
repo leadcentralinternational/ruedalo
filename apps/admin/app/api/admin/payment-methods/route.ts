@@ -16,7 +16,19 @@ export async function GET() {
     if (error) {
       return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
     }
-    return NextResponse.json({ ok: true, items: data ?? [] });
+    const binanceMerchantConfigured = Boolean(
+      process.env.BINANCE_PAY_API_KEY?.trim() && process.env.BINANCE_PAY_SECRET_KEY?.trim()
+    );
+    const stripeConfigured = Boolean(
+      process.env.STRIPE_SECRET_KEY?.trim() &&
+        process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY?.trim()
+    );
+    return NextResponse.json({
+      ok: true,
+      items: data ?? [],
+      binanceMerchantConfigured,
+      stripeConfigured,
+    });
   } catch (err) {
     return NextResponse.json(
       { ok: false, error: err instanceof Error ? err.message : 'Error interno' },
@@ -33,12 +45,31 @@ export async function POST(request: Request) {
     const body = (await request.json()) as {
       name?: string;
       fields?: { label: string; value: string }[];
+      config?: {
+        qr_image_url?: string | null;
+        qr_payload?: string | null;
+        currency?: string | null;
+        prefer_dynamic_api?: boolean;
+      };
     };
 
     const cleanName = body.name?.trim() ?? '';
     const cleanFields = (body.fields ?? [])
       .map((f) => ({ label: f.label.trim(), value: f.value.trim() }))
       .filter((f) => f.label && f.value);
+
+    const cleanConfig: Record<string, string | boolean | null> = {};
+    if (body.config && typeof body.config === 'object') {
+      const qrImageUrl = body.config.qr_image_url?.trim() ?? '';
+      const qrPayload = body.config.qr_payload?.trim() ?? '';
+      const currency = body.config.currency?.trim().toUpperCase() ?? '';
+      if (qrImageUrl) cleanConfig.qr_image_url = qrImageUrl;
+      if (qrPayload) cleanConfig.qr_payload = qrPayload;
+      if (currency) cleanConfig.currency = currency;
+      if (typeof body.config.prefer_dynamic_api === 'boolean') {
+        cleanConfig.prefer_dynamic_api = body.config.prefer_dynamic_api;
+      }
+    }
 
     if (cleanName.length < 2 || cleanFields.length === 0) {
       return NextResponse.json(
@@ -61,6 +92,7 @@ export async function POST(request: Request) {
           .update({
             name: cleanName,
             fields_json: cleanFields,
+            config_json: cleanConfig,
             is_active: true,
             updated_at: now,
           })
@@ -72,6 +104,7 @@ export async function POST(request: Request) {
           .insert({
             name: cleanName,
             fields_json: cleanFields,
+            config_json: cleanConfig,
             is_active: true,
             created_by: auth.ctx.adminRow.id,
           })
