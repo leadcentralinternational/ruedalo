@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   extractBinanceAccountSummary,
+  findMatchingBinancePayTransaction,
   isBinanceMethodName,
   parseBinanceConfig,
   resolveBinanceQrDisplay,
@@ -78,4 +79,29 @@ test('resolveBinanceQrDisplay falls back to manual_copy_only when neither QR ima
   assert.equal(resolved.mode, 'manual_copy_only');
   assert.equal(resolved.qrImageUrl, null);
   assert.equal(resolved.qrTextToEncode, null);
+});
+
+test('findMatchingBinancePayTransaction matches incoming exact-amount tx by note or orderId and ignores outgoing/used', () => {
+  const now = 1_798_000_000_000;
+  const txs = [
+    // Outgoing (negative amount) -> must be ignored
+    { orderId: 'OUT-1', transactionId: 'T-OUT', amount: '-145.00', currency: 'USDT', transactionTime: now + 1000, note: 'RDL-9999' },
+    // Already used tx -> must be ignored (anti-double-spend)
+    { orderId: 'USED-1', transactionId: 'T-USED', amount: '145.00', currency: 'USDT', transactionTime: now + 2000, note: 'RDL-9999' },
+    // Wrong amount -> must be ignored
+    { orderId: 'WRONG-AMT', transactionId: 'T-WRONG', amount: '144.00', currency: 'USDT', transactionTime: now + 3000, note: 'RDL-9999' },
+    // Valid incoming matching note
+    { orderId: 'ORD-OK', transactionId: 'T-OK', amount: '145.00', currency: 'USDT', transactionTime: now + 4000, note: 'Pago reserva RDL-9999' },
+  ];
+
+  const matched = findMatchingBinancePayTransaction(txs, {
+    expectedAmount: 145,
+    expectedCurrency: 'USDT',
+    bookingCode: 'RDL-9999',
+    createdAfterMs: now,
+    alreadyUsedTxIds: new Set(['T-USED', 'USED-1']),
+  });
+
+  assert.equal(matched?.orderId, 'ORD-OK');
+  assert.equal(matched?.transactionId, 'T-OK');
 });

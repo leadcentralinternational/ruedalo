@@ -185,3 +185,85 @@ export function resolveBinanceQrDisplay(params: {
       'Copia el Binance Pay ID o correo receptor y el monto exacto, realiza el envío en Binance Pay y adjunta tu comprobante.',
   };
 }
+
+export interface BinancePayTransactionItem {
+  orderId?: string | null;
+  transactionId?: string | null;
+  transactionTime?: number | null;
+  amount?: string | number | null;
+  currency?: string | null;
+  orderType?: string | null;
+  note?: string | null;
+}
+
+export interface MatchBinancePayParams {
+  expectedAmount: number;
+  expectedCurrency: string;
+  bookingCode: string;
+  createdAfterMs: number;
+  providedOrderId?: string | null;
+  alreadyUsedTxIds?: ReadonlySet<string>;
+}
+
+/**
+ * Busca una transacción entrante (amount > 0) en el historial de Binance Pay
+ * que coincida exactamente con el monto y moneda de la reserva, evitando doble gasto.
+ * Prioridad:
+ * 1) Coincidencia por orderId/transactionId provisto por el usuario + monto exacto.
+ * 2) Coincidencia por código de reserva (bookingCode) en `note` + monto exacto.
+ * 3) Coincidencia por monto exacto dentro de la ventana temporal posterior a la reserva.
+ */
+export function findMatchingBinancePayTransaction(
+  transactions: readonly BinancePayTransactionItem[],
+  params: MatchBinancePayParams
+): BinancePayTransactionItem | null {
+  const targetCurrency = params.expectedCurrency.trim().toUpperCase();
+  const targetCode = params.bookingCode.trim().toUpperCase();
+  const targetOrderId = params.providedOrderId?.trim().toLowerCase() || null;
+  const used = params.alreadyUsedTxIds ?? new Set<string>();
+  const minTimeMs = params.createdAfterMs - 5 * 60 * 1000; // 5 min de margen por reloj
+
+  const eligible = transactions.filter((tx) => {
+    const amountNum = Number(tx.amount);
+    if (!Number.isFinite(amountNum) || amountNum <= 0) return false; // Solo ingresos positivos
+    if (Math.abs(amountNum - params.expectedAmount) > 0.005) return false;
+    if ((tx.currency ?? '').trim().toUpperCase() !== targetCurrency) return false;
+
+    const txTime = Number(tx.transactionTime ?? 0);
+    if (txTime > 0 && txTime < minTimeMs) return false;
+
+    const txKey = (tx.transactionId || tx.orderId || '').trim();
+    if (!txKey) return false;
+    if (used.has(txKey)) return false;
+    if (tx.orderId && used.has(tx.orderId.trim())) return false;
+    if (tx.transactionId && used.has(tx.transactionId.trim())) return false;
+
+    return true;
+  });
+
+  if (eligible.length === 0) return null;
+
+  // 1. Match exacto por Order ID / Transaction ID
+  if (targetOrderId) {
+    const byId = eligible.find(
+      (tx) =>
+        tx.orderId?.trim().toLowerCase() === targetOrderId ||
+        tx.transactionId?.trim().toLowerCase() === targetOrderId
+    );
+    if (byId) return byId;
+  }
+
+  // 2. Match por código de reserva en la nota de Binance Pay
+  if (targetCode) {
+    const byNote = eligible.find((tx) =>
+      (tx.note ?? '').trim().toUpperCase().includes(targetCode)
+    );
+    if (byNote) return byNote;
+  }
+
+  // 3. Fallback: ingreso más reciente con monto y moneda exactos dentro de la ventana
+  return [...eligible].sort(
+    (a, b) => Number(b.transactionTime ?? 0) - Number(a.transactionTime ?? 0)
+  )[0] ?? null;
+}
+
