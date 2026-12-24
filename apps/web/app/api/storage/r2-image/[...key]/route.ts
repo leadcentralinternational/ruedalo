@@ -18,11 +18,10 @@ export async function GET(
     const { key } = await context.params;
     const objectKey = (key ?? []).join('/');
 
-    if (
-      !objectKey.startsWith('vehicles/') ||
-      objectKey.includes('..') ||
-      objectKey.includes('\\')
-    ) {
+    const isAllowedPrefix =
+      objectKey.startsWith('vehicles/') || objectKey.startsWith('payment-methods/');
+
+    if (!isAllowedPrefix || objectKey.includes('..') || objectKey.includes('\\')) {
       return NextResponse.json({ ok: false, error: 'Ruta de imagen inválida.' }, { status: 400 });
     }
 
