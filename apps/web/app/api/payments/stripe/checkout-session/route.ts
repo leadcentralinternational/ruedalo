@@ -32,7 +32,7 @@ export async function POST(request: Request) {
     const cookieStore = await cookies();
     const userSupabase = createServerSupabaseClient({
       getAll: () => cookieStore.getAll(),
-      setAll: () => {},
+      setAll: () => { },
     });
 
     const {
