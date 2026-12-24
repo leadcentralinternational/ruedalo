@@ -1035,7 +1035,11 @@ export default function VehicleBookingModal({
                         if (PAYMENT_METHODS.includes(methodName as PaymentMethod)) {
                           setPaymentMethod(methodName as PaymentMethod);
                         }
-                        setShowPaymentDetailsModal(true);
+                        if (isStripeMethodName(methodName)) {
+                          setShowPaymentDetailsModal(false);
+                        } else {
+                          setShowPaymentDetailsModal(true);
+                        }
                       }}
                       className={`min-h-[42px] px-2.5 py-2 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap ${
                         selectedMethodName === methodName
